@@ -28,6 +28,7 @@ Para probarlo sin monedas, añade `?demo` al final de la dirección.
 
 - Fondo oscuro, liso y mate (la bandeja negra), con luz repartida.
 - Si hay poca luz, prueba el botón **Linterna** (solo sale si el navegador lo permite). Si hace brillos en las monedas, apágala.
+- Una medalla o moneda antigua del color y tamaño de un euro puede colar como tal: quítala a mano.
 - Si una moneda tapa a otra por completo, no hay forma de verla.
 - Mejor sobre fondo oscuro: en una superficie clara, las sombras confunden el tamaño.
 
@@ -35,7 +36,7 @@ Para probarlo sin monedas, añade `?demo` al final de la dirección.
 
 Una moneda de 2 céntimos de cerca se ve igual que una de 5 de lejos. La de referencia se reconoce por sus dos metales y, como mide siempre lo mismo, dice cuántos píxeles son un milímetro. Con color y tamaño se distinguen las ocho.
 
-Se puede quitar. En ese caso la web sigue separando cobre, dorado, 1 € y 2 €, pero no puede asegurar, por ejemplo, que sean de 5 y no de 2, y lo avisa. Al contar las de 1 € o 2 € no hace falta.
+Si no ve la elegida, usa cualquier otra de 1 o 2 € que haya en la imagen. Se puede quitar. Sin ninguna a la vista, la web sigue separando cobre, dorado, 1 € y 2 €, pero no puede asegurar, por ejemplo, que sean de 5 y no de 2, y lo avisa. Al contar las de 1 € o 2 € no hace falta.
 
 ## Privacidad
 

@@ -9,6 +9,7 @@
  *     dudas:      [{ x, y, r, motivo, parece, metal }],   // no se cuentan
  *     referencia: { x, y, r } | null,            // no se cuenta (azul)
  *     comprobado: true | false,                  // ¿se ha podido verificar el tipo?
+ *     regla:      '1e' | '2e' | null,            // si se midió con otra que había a la vista
  *     error:      null | 'vacia'
  *   }
  *   motivo: 'color' | 'tamano' | 'forma' (encimada o poco clara) |
@@ -89,7 +90,17 @@
       // Si se cuentan justo las del tipo de referencia, no se aparta ninguna.
       const ref = referencia && referencia !== moneda
         ? fuertes.filter((d) => d.metal === referencia).sort((a, b) => b.fuerza - a.fuerza)[0] : null;
-      const escala = ref ? (ref.r * 2) / catalogo.find((m) => m.id === referencia).mm : 0; // píxeles por mm
+      // La regla: la de referencia o, si no está, cualquier otra de 1 o 2 € a la vista.
+      const regla = ref || reglaSuelta();
+      const escala = regla ? (regla.r * 2) / catalogo.find((m) => m.id === regla.metal).mm : 0; // píxeles por mm
+      function reglaSuelta() {
+        const dos = fuertes.filter((d) => bimetal(d.metal));
+        if (!dos.length) return null;
+        // Si hay varias, la que mejor concuerda con las demás.
+        const px = (d) => d.r / catalogo.find((m) => m.id === d.metal).mm;
+        const acuerdo = (d) => dos.filter((o) => Math.abs(px(o) / px(d) - 1) < 0.05).length;
+        return dos.sort((a, b) => acuerdo(b) - acuerdo(a) || b.fuerza - a.fuerza)[0];
+      }
       // Con escala, color y tamaño se valoran juntos: cada uno resuelve las dudas
       // del otro. Si dos monedas explican casi igual de bien un disco, null.
       const parecida = (d) => {
@@ -105,7 +116,7 @@
         return a[0] < 5 && b[0] - a[0] > 0.8 ? a[1].id : null;
       };
       // Con escala, una "de 1 €" del tamaño de una de 10 cént. es un reflejo.
-      const imposible = (d) => bimetal(d.metal) && d !== ref
+      const imposible = (d) => bimetal(d.metal) && d !== regla
         && Math.abs((d.r * 2) / escala / catalogo.find((m) => m.metal === d.metal).mm - 1) > 0.09;
       if (escala) for (const d of fuertes) {
         if (imposible(d)) Object.assign(d, { metal: 'dudoso', tono: 0.01 });
@@ -169,7 +180,7 @@
       let monedas = [];
       if (bimetal(moneda)) monedas = delColor; // el color ya las identifica
       else {
-        const cuadran = porTamano(delColor, Rv, ref, escala);
+        const cuadran = porTamano(delColor, Rv, regla, escala);
         for (const c of delColor) if (cuadran.has(c)) monedas.push(c); else rechazar(c, 'tamano');
       }
 
@@ -204,7 +215,8 @@
         monedas: firmes.map(punto),
         dudas: dudas.map((d) => ({ ...punto(d), motivo: d.motivo, parece: d.parece, metal: d.metal })),
         referencia: ref ? punto(ref) : null,
-        comprobado: bimetal(moneda) || !!ref,
+        comprobado: bimetal(moneda) || !!regla,
+        regla: regla && !ref ? regla.metal : null,
         error: firmes.length || dudas.length ? null : 'vacia',
       });
     } finally {

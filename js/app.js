@@ -182,7 +182,7 @@ function usarImagen(url) {
 // ultimo.discos: cada moneda vista. "cuenta" es lo que vale; tocarla lo cambia.
 function revisar(r, discos) {
   ultimo = {
-    ancho: r.ancho, alto: r.alto, comprobado: r.comprobado,
+    ancho: r.ancho, alto: r.alto, comprobado: r.comprobado, regla: r.regla,
     referencia: discos.some((d) => d.estado === 'ref'),
     discos: discos.map((d) => ({ ...d, cuenta: d.estado === 'si', aMano: false })),
   };
@@ -200,11 +200,13 @@ function pintarRevision() {
   $('importe').textContent = euros(n * moneda.centimos);
   $('aviso').textContent = no.length ? explicar(no, n) : 'Todo contado';
   $('aviso').classList.toggle('bien', !no.length);
-  const falta = refActiva() && !ultimo.referencia, ok = ultimo.comprobado && !falta;
+  // Si no está la referencia elegida, sirve otra de 1 o 2 € que haya a la vista.
+  const falta = refActiva() && !ultimo.referencia, ok = ultimo.comprobado && (!falta || !!ultimo.regla);
   $('comprobado').textContent = ok
-    ? (ultimo.referencia ? `Comprobado con la de ${nombre(refActiva())}, que no se cuenta.` : '')
+    ? (ultimo.referencia ? `Comprobado con la de ${nombre(refActiva())}, que no se cuenta.`
+      : ultimo.regla && ultimo.regla !== moneda.id ? `Comprobado con una de ${nombre(ultimo.regla)} que hay en la imagen.` : '')
     : falta ? `No veo la de ${nombre(refActiva())} de referencia. ${ultimo.comprobado ? '' : 'Tamaño sin comprobar.'}`
-      : 'Sin referencia: el tamaño no está comprobado.';
+      : 'Sin referencia: el tamaño no está comprobado. Añade una de 1 o 2 €.';
   $('comprobado').classList.toggle('ojo', !ok);
   const mano = discos.filter((d) => d.aMano).length;
   $('corregir').textContent = mano ? `${plural(mano, 'cambiada', 'cambiadas')} a mano.` : '¿Algo mal? Toca esa moneda para corregirlo.';
