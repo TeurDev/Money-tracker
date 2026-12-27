@@ -26,7 +26,8 @@ Para probarlo sin monedas, añade `?demo` al final de la dirección.
 
 ### Para que acierte
 
-- Fondo oscuro, liso y mate (la bandeja negra), con luz repartida y sin flash.
+- Fondo oscuro, liso y mate (la bandeja negra), con luz repartida.
+- Si hay poca luz, prueba el botón **Linterna** (solo sale si el navegador lo permite). Si hace brillos en las monedas, apágala.
 - Si una moneda tapa a otra por completo, no hay forma de verla.
 - Mejor sobre fondo oscuro: en una superficie clara, las sombras confunden el tamaño.
 
@@ -46,7 +47,7 @@ HTML, CSS y JavaScript, sin servidor, sin compilar y sin dependencias que instal
 
 1. Reduce la imagen a varios tamaños. Eso borra la textura del fondo y conserva los contornos.
 2. Busca discos: cada borde vota por los centros posibles, y los más votados se comprueban mirando en 48 direcciones.
-3. Mira el metal de cada disco: cobre (1, 2 y 5 cént.), dorado (10, 20 y 50 cént.) o dos metales (1 y 2 €).
+3. Mira el metal de cada disco: cobre (1, 2 y 5 cént.), dorado (10, 20 y 50 cént.) o dos metales (1 y 2 €). Mide el tono de forma que una luz cálida casi no influya. Las plateadas no son de euro y se rechazan.
 4. Mide cada uno con la moneda de referencia como regla. Si hay muchas, descuenta también la inclinación del móvil.
 5. En verde, solo lo que coincide en metal y tamaño con la moneda elegida.
 6. En rojo, el resto, además de contornos a medias, montones y monedas que asoman por debajo de otra. Lo que no destaca como una moneda (un nudo de la madera) se descarta.

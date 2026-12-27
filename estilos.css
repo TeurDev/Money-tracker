@@ -129,6 +129,9 @@ p { margin: 0; }
 .visor video, .visor canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .pista { min-height: 3.25rem; padding-top: .75rem; text-align: center; text-wrap: balance; }
 .controles { display: flex; justify-content: center; padding: .5rem 0; }
+.disparo { position: relative; }
+#linterna { position: absolute; right: 0; top: 50%; transform: translateY(-50%); min-height: 3rem; padding: 0 .875rem; }
+#linterna[aria-pressed="true"] { border-color: var(--oro); background: var(--oro); color: var(--hueco); }
 .alternativa { flex-direction: column; gap: .75rem; }
 .alternativa input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .alternativa label:focus-within { outline: 3px solid var(--claro); outline-offset: 3px; }

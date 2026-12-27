@@ -1,6 +1,6 @@
 import { MONEDAS } from './config.js';
 import { prepararDetector, detectar } from './detector.js';
-import { abrirCamara, cerrarCamara, vigilar, dejarDeVigilar, capturar } from './camara.js';
+import { abrirCamara, cerrarCamara, hayLinterna, linterna, vigilar, dejarDeVigilar, capturar } from './camara.js';
 import * as caja from './caja.js';
 import { enviarMuestra } from './envio.js';
 
@@ -77,8 +77,23 @@ async function irACamara(m, exigirMovimiento = false) {
     return sinCamara(e.name === 'NotAllowedError' ? 'permiso' : 'sin-camara');
   }
   if (mio !== turno) return moneda && !$('camara').hidden ? undefined : cerrarCamara(video);
+  $('linterna').hidden = !hayLinterna();
+  if (conLuz && hayLinterna()) await ponerLuz(true);
+  if (mio !== turno) return;
   enDirecto('inicio', exigirMovimiento);
 }
+
+// Se queda como la dejes mientras la página esté abierta.
+let conLuz = false;
+async function ponerLuz(si) {
+  try { await linterna(si); conLuz = si; } catch (e) { console.warn(e); conLuz = false; $('linterna').hidden = true; }
+  $('linterna').setAttribute('aria-pressed', conLuz);
+}
+$('linterna').onclick = async () => {
+  await ponerLuz(!conLuz);
+  // La imagen tarda un momento en adaptarse: se vuelve a esperar a que esté quieta.
+  if (!ocupado && !$('camara').hidden) enDirecto('inicio', false);
+};
 
 function enDirecto(clave, exigirMovimiento) {
   pista(clave);
@@ -162,12 +177,13 @@ function explicar(r) {
   const mas = (t) => grupos.set(t, (grupos.get(t) || 0) + 1);
   for (const m of r.motivos) {
     if (m.motivo === 'forma') mas('forma');
+    else if (m.motivo === 'ajena') mas('que no parece de euro');
     else mas(m.parece && m.parece !== moneda.id ? `de ${nombre(m.parece).replace(' ', '\u00a0')}` : m.motivo === 'color' ? 'de otro color' : 'de otro tamaño');
   }
   const partes = [...grupos].sort((a, b) => b[1] - a[1])
     .map(([t, n]) => `${n}\u00a0${t === 'forma' ? (n === 1 ? 'encimada o poco clara' : 'encimadas o poco claras') : t}`);
   const lista = partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes.at(-1)}` : partes[0];
-  const intrusas = r.motivos.filter((m) => m.motivo !== 'forma').length;
+  const intrusas = r.motivos.filter((m) => m.motivo === 'color' || m.motivo === 'tamano').length;
   return `No contadas: ${sinPunto(lista)}.` + (intrusas > r.monedas.length ? ` ¿Seguro que son de ${moneda.nombre}?` : '');
 }
 

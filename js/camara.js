@@ -18,6 +18,13 @@ export async function abrirCamara(video) {
   await video.play();
 }
 
+// Linterna: solo en móviles y navegadores que dejan controlarla desde la web.
+const pista = () => flujo?.getVideoTracks()[0];
+export const hayLinterna = () => !!pista()?.getCapabilities?.().torch;
+export async function linterna(encendida) {
+  await pista().applyConstraints({ advanced: [{ torch: encendida }] });
+}
+
 export function cerrarCamara(video) {
   dejarDeVigilar();
   flujo?.getTracks().forEach((t) => t.stop());

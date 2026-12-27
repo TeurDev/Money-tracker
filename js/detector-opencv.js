@@ -12,7 +12,7 @@
  *     comprobado: true | false,                  // ¿se ha podido verificar el tipo?
  *     error:      null | 'vacia'
  *   }
- *   motivo: 'color' | 'tamano' | 'forma'.  parece: id de la moneda, o null.
+ *   motivo: 'color' | 'tamano' | 'forma' | 'ajena' (no parece de euro).  parece: id de la moneda, o null.
  *
  * Cómo decide:
  *   1. Busca formas redondas: un punto es el centro de una moneda si, mirando en
@@ -33,10 +33,9 @@
     contrasteMinimo: 7,      // diferencia mínima entre moneda y alrededores (0-255)
     separacion: 1.5,         // distancia mínima entre centros, en radios
     toleranciaTamano: 0.075, // diferencia de tamaño máxima respecto a lo esperado
-    dorada: 1.17,            // rojo/verde: por debajo es dorada y por encima de
-    cobriza: 1.24,           //   este otro es cobre; en medio, no se sabe
-    plateado: 1.45,          // rojo/azul máximo de la parte plateada de 1 y 2 €
-    dosMetales: 0.05,        // diferencia mínima de tono entre centro y aro
+    dorada: 0,               // tono (ver "metal"): por debajo es dorada, por encima
+    cobriza: 0.03,           //   del otro es cobre; en medio, no se sabe
+    plateado: 0.22,          // calidez máxima de una moneda toda plateada
     ruido: 1.5,              // cuánto debe superar un borde a la textura del fondo
   };
 
@@ -77,25 +76,37 @@
       // 2. De qué metal es cada disco y qué tamaño debe tener la moneda elegida.
       const tono = mitadDeTamano(foto);
       const fuertes = discosFuertes(discos);
-      fuertes.forEach((d) => { ponerMetal(d, fuertes); });
+      fuertes.forEach((d) => { ponerMetal(d); });
       aclarar(fuertes);
       if (!fuertes.length) return salida({ error: 'vacia' });
 
       const compatibles = (d) => catalogo.filter((m) => d.metal === m.metal
         || (d.metal === 'dudoso' && !bimetal(m.id)));
-      function ponerMetal(d, ds) { Object.assign(d, metal(tono, d, ds)); }
+      function ponerMetal(d) { Object.assign(d, metal(tono, d)); }
       const vale = (d) => d.metal === elegida.metal;
       // Si se cuentan justo las del tipo de referencia, no se aparta ninguna.
       const ref = referencia && referencia !== moneda
         ? fuertes.filter((d) => d.metal === referencia).sort((a, b) => b.fuerza - a.fuerza)[0] : null;
       const escala = ref ? (ref.r * 2) / catalogo.find((m) => m.id === referencia).mm : 0; // píxeles por mm
+      // Con escala, color y tamaño se valoran juntos: cada uno resuelve las dudas
+      // del otro. Si dos monedas explican casi igual de bien un disco, null.
       const parecida = (d) => {
         if (bimetal(d.metal)) return d.metal;
-        if (!escala || d.metal === 'dudoso') return null;
+        if (!escala || d.metal === 'ajena' || d.tono == null) return null;
         const mm = (d.r * 2) / escala;
-        const m = compatibles(d).reduce((x, y) => (Math.abs(y.mm - mm) < Math.abs(x.mm - mm) ? y : x));
-        return Math.abs(m.mm / mm - 1) < 0.08 ? m.id : null;
+        const coste = (m) => {
+          const desvio = m.metal === 'oro' ? d.tono + 0.05 : 0.07 - d.tono;
+          return ((mm / m.mm - 1) / 0.025) ** 2 / 2 + (Math.max(0, desvio) / 0.045) ** 2 / 2;
+        };
+        const [a, b] = catalogo.filter((m) => !bimetal(m.id)).map((m) => [coste(m), m])
+          .sort((x, y) => x[0] - y[0]);
+        return a[0] < 5 && b[0] - a[0] > 0.8 ? a[1].id : null;
       };
+      if (escala) for (const d of fuertes) afinarMetal(d);
+      function afinarMetal(d) {
+        const id = parecida(d);
+        if (id && !bimetal(id)) d.metal = catalogo.find((m) => m.id === id).metal;
+      }
       const R = escala ? (elegida.mm * escala) / 2 : tamanoSupuesto(fuertes.filter(vale), fuertes, compatibles, elegida);
       // Ninguna es del metal elegido: nada que contar, pero sí que explicar.
       const Rv = R || tamanoComun(fuertes);
@@ -113,11 +124,13 @@
       const vistas = ref ? [ref] : [];
       const encaja = (c) => vistas.every((o) => dist(o, c) >= A.separacion * Math.min(o.r, c.r)
         && dist(o, c) >= 0.72 * (o.r + c.r));
+      // Primero los de borde completo, de cualquier tamaño: si no, el círculo interior
+      // de una de 2 € se confunde con una de 10 cént.
+      for (const c of fuertes) if (encaja(c)) vistas.push(c);
       for (const c of todos) {
         if (c.borde < A.bordeSeguro || cortada(c) || Math.abs(c.r / Rv - 1) > 0.13) continue;
         if (encaja(c)) vistas.push(c);
       }
-      for (const c of fuertes) if (!cortada(c) && encaja(c)) vistas.push(c);
 
       // Un nudo de la madera puede ser redondo, pero no destaca como una moneda.
       const claras = vistas.filter((c) => c.borde >= 0.9);
@@ -129,14 +142,15 @@
         && contraste(px, c, vistas) >= Math.max(A.contrasteMinimo, 0.25 * contrasteNormal)));
 
       // 4. Cada disco claro: ¿es la moneda elegida?
-      reales.forEach((d) => { if (!d.metal) ponerMetal(d, reales); });
+      reales.forEach((d) => { if (!d.metal) ponerMetal(d); });
       aclarar(reales);
+      if (escala) reales.forEach(afinarMetal);
       const dudas = [];
       const rechazar = (c, motivo) => dudas.push({ ...c, motivo, parece: parecida(c) });
       const delColor = [];
       for (const c of reales) {
         if (c === ref) continue;
-        if (vale(c)) delColor.push(c); else rechazar(c, 'color');
+        if (vale(c)) delColor.push(c); else rechazar(c, c.metal === 'ajena' ? 'ajena' : 'color');
       }
       let monedas = [];
       if (bimetal(moneda)) monedas = delColor; // el color ya las identifica
@@ -473,37 +487,33 @@
       return { porAngulo, mediana };
     }
 
-    function metal(im, c, ds) {
+    function metal(im, c) {
       const centro = anillo(im, c, [0.4, 0.5, 0.6]), aro = anillo(im, c, [0.8, 0.86, 0.9]);
-      if (centro.porAngulo.length < N_ANG || aro.porAngulo.length < N_ANG) return { metal: 'dudoso', tono: 0 };
-      const calido = (v) => v[0] / v[2]; // el plateado es casi 1; dorado y cobre, más
-      const difs = centro.porAngulo.map((v, k) => Math.log(calido(v) / calido(aro.porAngulo[k])));
+      if (centro.porAngulo.length < N_ANG || aro.porAngulo.length < N_ANG) return { metal: 'dudoso', tono: null };
+      // Calidez: el plateado es casi 0; el dorado y el cobre pasan de 0,35.
+      const calido = (v) => Math.log(v[0] / v[2]);
+      const difs = centro.porAngulo.map((v, k) => calido(v) - calido(aro.porAngulo[k]));
       const parte = difs.filter((v) => v > 0).length / N_ANG;
       const dif = difs.sort((a, b) => a - b)[N_ANG >> 1];
-      const rosado = (v) => v[0] / v[1];
-      if (calido(aro.mediana) < A.plateado && dif > 2 * A.dosMetales && parte > 0.88) return { metal: '2e' };
-      if (calido(centro.mediana) < A.plateado && dif < -A.dosMetales && parte < 0.2
-        && rosado(centro.mediana) < A.cobriza) return { metal: '1e' };
+      const cc = calido(centro.mediana), ca = calido(aro.mediana);
+      if (ca < 0.32 && dif > 0.1 && parte > 0.88) return { metal: '2e' };
+      if (cc < 0.35 && dif < -0.04 && parte < 0.3) return { metal: '1e' };
+      if (Math.max(cc, ca) < A.plateado) return { metal: 'ajena' }; // no hay euros así
 
-      // Una bandeja oscura y sin color delata si la luz tira a rojo o a verde.
-      const fuera = anillo(im, c, [1.25, 1.4], (x, y) => ds.every((d) => d === c || Math.hypot(d.x - x, d.y - y) > d.r * 1.12));
-      let luz = 1;
-      if (fuera.porAngulo.length > 8) {
-        const f = fuera.mediana, max = Math.max(...f);
-        if (max < 110 && max - Math.min(...f) < 0.25 * max) luz = Math.min(1.12, Math.max(0.92, rosado(f)));
-      }
-      const todo = anillo(im, c, [0.3, 0.5, 0.7, 0.85]).mediana;
-      const v = rosado(todo) / luz;
+      // El cobre es más rojo; el dorado, más amarillo. Una luz cálida sube las dos
+      // cosas a la vez, y al restarlas casi se anula.
+      const t = anillo(im, c, [0.3, 0.5, 0.7, 0.85]).mediana;
+      const v = Math.log(t[0] / t[1]) - 0.65 * Math.log(t[1] / t[2]);
       return { tono: v, metal: v < A.dorada ? 'oro' : v > A.cobriza ? 'cobre' : 'dudoso' };
     }
 
     // Una de tono intermedio (cobre muy gastado, por ejemplo) se compara con las
     // demás de la imagen, que tienen la misma luz. Si no queda claro, dudosa.
     function aclarar(ds) {
-      const lejos = (d, m, tipico) => Math.min(Math.abs(Math.log(d.tono / tipico)),
-        ...ds.filter((o) => o.metal === m && !o.aclarado).map((o) => Math.abs(Math.log(d.tono / o.tono))));
-      for (const d of ds) if (d.metal === 'dudoso' && d.tono) {
-        const oro = lejos(d, 'oro', 1.1), cobre = lejos(d, 'cobre', 1.32);
+      const lejos = (d, m, tipico) => Math.min(Math.abs(d.tono - tipico),
+        ...ds.filter((o) => o.metal === m && !o.aclarado).map((o) => Math.abs(d.tono - o.tono)));
+      for (const d of ds) if (d.metal === 'dudoso' && d.tono !== null) {
+        const oro = lejos(d, 'oro', -0.08), cobre = lejos(d, 'cobre', 0.1);
         if (Math.min(oro, cobre) < 0.6 * Math.max(oro, cobre)) {
           d.metal = oro < cobre ? 'oro' : 'cobre';
           d.aclarado = true;
