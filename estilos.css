@@ -148,8 +148,8 @@ p { margin: 0; }
 .disparador span { display: block; height: 100%; border: 4px solid var(--bandeja); border-radius: 50%; background: var(--claro); }
 .disparador:disabled { opacity: .4; }
 
-.ampliable { overflow: auto; overscroll-behavior: contain; cursor: zoom-in; }
-.ampliable.cerca { cursor: zoom-out; }
+.ampliable { overflow: auto; overscroll-behavior: contain; cursor: pointer; }
+
 .ampliable.cerca canvas { position: static; display: block; width: auto; height: auto; max-width: none; }
 
 .resultado { padding: .875rem 0; }

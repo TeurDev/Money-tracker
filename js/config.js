@@ -11,6 +11,15 @@ export const CONFIG = {
   msQuieto: 900,
   movimientoMaximo: 0.06,
 
+  // Se analizan varios fotogramas seguidos y se compara el resultado. Si el
+  // primero tarda más de msLento, se queda con ese.
+  fotogramas: 3,
+  msEntreFotogramas: 150,
+  msLento: 2500,
+
+  // Al encender la linterna, la cámara tarda en corregir la luz y el color.
+  msLinterna: 1200,
+
   // Envío de fotos para entrenar la IA. Apagado: con null no sale nada del móvil.
   urlEnvio: null,
 };

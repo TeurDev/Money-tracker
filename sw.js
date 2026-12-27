@@ -3,7 +3,7 @@
 const CACHE = 'cuentamonedas-1';
 const PESADOS = ['vendor/opencv.js', 'fuentes/archivo.woff2'];
 const LIGEROS = ['./', 'estilos.css', 'manifest.webmanifest', 'js/app.js', 'js/config.js', 'js/detector.js',
-  'js/worker-opencv.js', 'js/detector-opencv.js', 'js/camara.js', 'js/caja.js', 'js/envio.js',
+  'js/worker-opencv.js', 'js/detector-opencv.js', 'js/camara.js', 'js/caja.js', 'js/envio.js', 'js/consenso.js',
   'img/ejemplo.jpg', 'img/icono-192.png'];
 
 self.addEventListener('install', (e) => {

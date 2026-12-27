@@ -1,13 +1,13 @@
-import { MONEDAS } from './config.js';
+import { CONFIG, MONEDAS } from './config.js';
 import { prepararDetector, detectar } from './detector.js';
 import { abrirCamara, cerrarCamara, hayLinterna, linterna, vigilar, dejarDeVigilar, capturar } from './camara.js';
+import { discosDe, coinciden, votar } from './consenso.js';
 import * as caja from './caja.js';
 import { enviarMuestra } from './envio.js';
 
 const $ = (id) => document.getElementById(id);
 const euros = (c) => (c / 100).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
 const plural = (n, uno, varios) => `${n.toLocaleString('es-ES')} ${n === 1 ? uno : varios}`;
-const zonas = (n) => plural(n, 'zona sin contar', 'zonas sin contar');
 const DEMO = new URLSearchParams(location.search).has('demo');
 
 const PISTAS = {
@@ -20,7 +20,7 @@ const PISTAS = {
 };
 
 let moneda = null, ultimo = null, ocupado = false, turno = 0;
-const lienzo = $('congelada'), video = $('video');
+const lienzo = $('congelada'), video = $('video'), extra = document.createElement('canvas');
 
 // --- Navegación -----------------------------------------------------------
 
@@ -78,7 +78,7 @@ async function irACamara(m, exigirMovimiento = false) {
   }
   if (mio !== turno) return moneda && !$('camara').hidden ? undefined : cerrarCamara(video);
   $('linterna').hidden = !hayLinterna();
-  if (conLuz && hayLinterna()) await ponerLuz(true);
+  if (conLuz && hayLinterna()) { await ponerLuz(true); await espera(CONFIG.msLinterna); }
   if (mio !== turno) return;
   enDirecto('inicio', exigirMovimiento);
 }
@@ -90,9 +90,13 @@ async function ponerLuz(si) {
   $('linterna').setAttribute('aria-pressed', conLuz);
 }
 $('linterna').onclick = async () => {
+  if (ocupado) return;
+  const mio = turno;
+  dejarDeVigilar();
+  progreso(0);
   await ponerLuz(!conLuz);
-  // La imagen tarda un momento en adaptarse: se vuelve a esperar a que esté quieta.
-  if (!ocupado && !$('camara').hidden) enDirecto('inicio', false);
+  await espera(CONFIG.msLinterna);
+  if (mio === turno && !ocupado && !$('camara').hidden) enDirecto('inicio', false);
 };
 
 function enDirecto(clave, exigirMovimiento) {
@@ -121,6 +125,8 @@ function pista(clave) {
 }
 const progreso = (p) => $('disparar').style.setProperty('--quieto', p);
 
+const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
 async function contar(origen) {
   if (ocupado) return;
   const enVivo = origen === video;
@@ -129,14 +135,37 @@ async function contar(origen) {
   const mio = turno;
   dejarDeVigilar();
   $('disparar').disabled = true;
-  const imagen = capturar(origen, lienzo);
+  const opciones = { moneda: moneda.id, referencia: caja.referencia(), catalogo: MONEDAS };
+  const primera = capturar(origen, lienzo);
   lienzo.hidden = false; // la imagen se queda fija mientras cuenta
   pista('contando');
-  let r;
-  try { r = await detectar(imagen, { moneda: moneda.id, referencia: caja.referencia(), catalogo: MONEDAS }); } catch (e) { console.error(e); r = { error: 'fallo' }; }
+  // Se cogen seguidos, antes de que el móvil se mueva. Se analizan de uno en uno.
+  const fotogramas = [primera];
+  if (enVivo) for (let i = 1; i < CONFIG.fotogramas; i++) {
+    await espera(CONFIG.msEntreFotogramas);
+    if (mio !== turno) return;
+    fotogramas.push(capturar(video, extra));
+  }
+  let discos = null, r;
+  try {
+    const inicio = performance.now();
+    r = await detectar(fotogramas[0], opciones);
+    if (!r.error) {
+      const listas = [discosDe(r)];
+      // En un móvil lento, uno solo: mejor un resultado que una espera.
+      const lento = performance.now() - inicio > CONFIG.msLento;
+      for (const f of lento ? [] : fotogramas.slice(1)) {
+        const otra = await detectar(f, opciones);
+        if (mio !== turno) return;
+        listas.push(discosDe(otra));
+        if (listas.length === 2 && coinciden(listas[0], listas[1])) break;
+      }
+      discos = listas.length > 1 ? votar(listas) : listas[0];
+    }
+  } catch (e) { console.error(e); r = { error: 'fallo' }; }
   if (mio !== turno) return;
   ocupado = false;
-  if (!r.error) return revisar(r);
+  if (!r.error) return revisar(r, discos);
   progreso(0);
   if (enVivo) enDirecto(r.error, true); else sinCamara(r.error);
 }
@@ -150,93 +179,128 @@ function usarImagen(url) {
 
 // --- Revisión -------------------------------------------------------------
 
-function revisar(r) {
-  ultimo = r;
-  const n = r.monedas.length, d = r.dudas.length;
-  pintarMarcas(r);
-  $('cuantas').textContent = plural(n, 'moneda', 'monedas');
-  $('importe').textContent = euros(n * moneda.centimos);
-  $('aviso').textContent = d ? explicar(r) : 'Todo contado';
-  $('aviso').classList.toggle('bien', !d);
-  const falta = refActiva() && !r.referencia;
-  $('comprobado').textContent = r.comprobado && !falta
-    ? (r.referencia ? `Tamaño comprobado con la de ${sinPunto(nombre(refActiva()))}. Esa no se cuenta.` : '')
-    : falta ? `No veo la de ${nombre(refActiva())} de referencia. ${r.comprobado ? '' : 'Tamaño sin comprobar.'}`
-      : 'Sin referencia: el tamaño no está comprobado.';
-  $('comprobado').classList.toggle('ojo', !!falta || !r.comprobado);
-  $('contabilizar').textContent = d ? 'Contabilizar igual' : 'Contabilizar';
-  $('contabilizar').hidden = !n;
-  $('marcas').setAttribute('aria-label', `${plural(n, 'moneda marcada', 'monedas marcadas')} en verde. En rojo, ${zonas(d)}.`);
+// ultimo.discos: cada moneda vista. "cuenta" es lo que vale; tocarla lo cambia.
+function revisar(r, discos) {
+  ultimo = {
+    ancho: r.ancho, alto: r.alto, comprobado: r.comprobado,
+    referencia: discos.some((d) => d.estado === 'ref'),
+    discos: discos.map((d) => ({ ...d, cuenta: d.estado === 'si', aMano: false })),
+  };
   $('lupa').classList.remove('cerca');
   mostrar('revision');
+  pintarRevision();
 }
+
+function pintarRevision() {
+  const { discos } = ultimo;
+  const si = discos.filter((d) => d.cuenta), no = discos.filter((d) => !d.cuenta && d.estado !== 'ref');
+  const n = si.length;
+  pintarMarcas();
+  $('cuantas').textContent = plural(n, 'moneda', 'monedas');
+  $('importe').textContent = euros(n * moneda.centimos);
+  $('aviso').textContent = no.length ? explicar(no, n) : 'Todo contado';
+  $('aviso').classList.toggle('bien', !no.length);
+  const falta = refActiva() && !ultimo.referencia, ok = ultimo.comprobado && !falta;
+  $('comprobado').textContent = ok
+    ? (ultimo.referencia ? `Comprobado con la de ${nombre(refActiva())}, que no se cuenta.` : '')
+    : falta ? `No veo la de ${nombre(refActiva())} de referencia. ${ultimo.comprobado ? '' : 'Tamaño sin comprobar.'}`
+      : 'Sin referencia: el tamaño no está comprobado.';
+  $('comprobado').classList.toggle('ojo', !ok);
+  const mano = discos.filter((d) => d.aMano).length;
+  $('corregir').textContent = mano ? `${plural(mano, 'cambiada', 'cambiadas')} a mano.` : '¿Algo mal? Toca esa moneda para corregirlo.';
+  $('contabilizar').textContent = no.length ? 'Contabilizar igual' : 'Contabilizar';
+  $('contabilizar').hidden = !n;
+  $('marcas').setAttribute('aria-label', `${plural(n, 'moneda contada', 'monedas contadas')}. ${no.length ? $('aviso').textContent : ''}`);
+}
+
+const METALES = { cobre: ['de cobre', 'de cobre'], oro: ['dorada', 'doradas'] };
 
 // "No contadas: 3 de 50 cént. y 2 encimadas o poco claras."
-function explicar(r) {
+function explicar(no, contadas) {
   const grupos = new Map();
-  const mas = (t) => grupos.set(t, (grupos.get(t) || 0) + 1);
-  for (const m of r.motivos) {
-    if (m.motivo === 'forma') mas('forma');
-    else if (m.motivo === 'ajena') mas('que no parece de euro');
-    else mas(m.parece && m.parece !== moneda.id ? `de ${nombre(m.parece).replace(' ', '\u00a0')}` : m.motivo === 'color' ? 'de otro color' : 'de otro tamaño');
+  for (const d of no) {
+    const t = d.estado === 'si' ? ['quitada a mano', 'quitadas a mano']
+      : d.motivo === 'forma' ? ['encimada o poco clara', 'encimadas o poco claras']
+      : d.motivo === 'cortada' ? ['cortada por el borde', 'cortadas por el borde']
+      : d.motivo === 'ajena' ? ['que no parece de euro', 'que no parecen de euro']
+      : d.parece && d.parece !== moneda.id ? Array(2).fill(`de ${nombre(d.parece).replace(' ', '\u00a0')}`)
+      : d.motivo === 'color' && d.metal !== moneda.metal && METALES[d.metal] ? METALES[d.metal]
+      : d.motivo === 'color' ? ['de otro color', 'de otro color'] : ['de otro tamaño', 'de otro tamaño'];
+    const g = grupos.get(t[1]) || { t, n: 0 };
+    g.n++;
+    grupos.set(t[1], g);
   }
-  const partes = [...grupos].sort((a, b) => b[1] - a[1])
-    .map(([t, n]) => `${n}\u00a0${t === 'forma' ? (n === 1 ? 'encimada o poco clara' : 'encimadas o poco claras') : t}`);
+  const partes = [...grupos.values()].sort((a, b) => b.n - a.n).map(({ t, n }) => `${n}\u00a0${n === 1 ? t[0] : t[1]}`);
   const lista = partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes.at(-1)}` : partes[0];
-  const intrusas = r.motivos.filter((m) => m.motivo === 'color' || m.motivo === 'tamano').length;
-  return `No contadas: ${sinPunto(lista)}.` + (intrusas > r.monedas.length ? ` ¿Seguro que son de ${moneda.nombre}?` : '');
+  const intrusas = no.filter((d) => d.motivo === 'color' || d.motivo === 'tamano').length;
+  return `No contadas: ${sinPunto(lista)}.` + (intrusas > contadas ? ` ¿Seguro que son de ${moneda.nombre}?` : '');
 }
 
-function pintarMarcas(r) {
-  const c = $('marcas');
-  c.width = r.ancho; c.height = r.alto;
+// Lo que se escribe encima de cada moneda.
+function rotulo(d) {
+  if (d.estado === 'ref') return 'ref.';
+  if (d.cuenta) return moneda.id.replace('e', ' €');
+  if (d.estado === 'si') return 'no';
+  if (d.motivo === 'ajena') return 'no €';
+  if (d.motivo === 'cortada') return 'cortada';
+  if (d.motivo === 'forma') return '?';
+  if (d.parece && d.parece !== moneda.id) return d.parece.replace('e', ' €');
+  if (d.motivo === 'color' && d.metal !== moneda.metal) return { cobre: 'cobre', oro: 'dorada' }[d.metal] || '?';
+  return '?';
+}
+
+function pintarMarcas() {
+  const c = $('marcas'), { ancho, alto, discos } = ultimo;
+  c.width = ancho; c.height = alto;
   const x = c.getContext('2d');
   x.drawImage(lienzo, 0, 0);
-  const g = Math.max(r.ancho, r.alto) / 400;
-  x.lineJoin = 'round';
-  x.lineWidth = g;
-  x.strokeStyle = '#3ddc84';
-  for (const m of r.monedas) { x.beginPath(); x.arc(m.x, m.y, m.r, 0, 7); x.stroke(); }
-  x.lineWidth = g * 1.7;
-  x.strokeStyle = '#ff4d3d';
-  x.fillStyle = '#ff4d3d33';
-  for (const d of r.dudas) {
+  const g = Math.max(ancho, alto) / 400;
+  // Con muchas, los nombres de las contadas estorban: basta el círculo verde.
+  const todas = discos.length <= 40;
+  for (const d of [...discos].sort((a, b) => a.cuenta - b.cuenta)) {
+    const mal = !d.cuenta && d.estado !== 'ref';
     x.beginPath();
-    d.puntos.forEach(([px, py]) => x.lineTo(px, py));
-    x.closePath(); x.fill(); x.stroke();
+    x.arc(d.x, d.y, d.r * (mal ? 1.04 : 1), 0, 7);
+    x.lineWidth = g * (mal || d.estado === 'ref' ? 1.7 : d.aMano ? 2 : 1);
+    x.strokeStyle = mal ? '#ff4d3d' : d.estado === 'ref' ? '#62b6ff' : '#3ddc84';
+    if (mal) { x.fillStyle = '#ff4d3d33'; x.fill(); }
+    x.stroke();
   }
-  if (r.referencia) {
-    const { x: rx, y: ry, r: rr } = r.referencia;
-    x.lineWidth = g * 1.7;
-    x.strokeStyle = '#62b6ff';
-    x.beginPath(); x.arc(rx, ry, rr, 0, 7); x.stroke();
-  }
-  // Sobre cada moneda equivocada, cuál parece.
-  x.font = `800 ${g * 8}px Archivo, sans-serif`;
   x.textAlign = 'center';
   x.textBaseline = 'middle';
-  x.lineWidth = g * 1.6;
+  x.lineJoin = 'round';
   x.strokeStyle = '#181c20';
   x.fillStyle = '#fff';
-  for (const m of r.motivos) if (m.parece && m.parece !== moneda.id) {
-    const t = m.parece.replace('e', ' €');
-    x.strokeText(t, m.x, m.y); x.fillText(t, m.x, m.y);
+  for (const d of discos) {
+    if (d.cuenta && !todas && !d.aMano) continue;
+    const t = rotulo(d), cuerpo = Math.min(g * 9, d.r * (t.length > 4 ? 0.5 : 0.75));
+    x.font = `800 ${cuerpo}px Archivo, sans-serif`;
+    x.lineWidth = cuerpo * 0.22;
+    x.strokeText(t, d.x, d.y); x.fillText(t, d.x, d.y);
   }
 }
 
+// Tocar una moneda la cambia. Si se ve demasiado pequeña para atinar con el
+// dedo, el primer toque acerca la imagen. Tocar fuera acerca o aleja.
 $('lupa').onclick = (e) => {
-  const v = $('lupa'), c = $('marcas'), caja = v.getBoundingClientRect();
-  if (v.classList.toggle('cerca')) {
-    const e0 = Math.min(caja.width / c.width, caja.height / c.height);
-    const px = (e.clientX - caja.left - (caja.width - c.width * e0) / 2) / e0;
-    const py = (e.clientY - caja.top - (caja.height - c.height * e0) / 2) / e0;
-    v.scrollTo(px - caja.width / 2, py - caja.height / 2);
+  const v = $('lupa'), c = $('marcas'), b = c.getBoundingClientRect();
+  const lejos = !v.classList.contains('cerca');
+  const esc = lejos ? Math.min(b.width / c.width, b.height / c.height) : 1;
+  const px = (e.clientX - b.left - (lejos ? (b.width - c.width * esc) / 2 : 0)) / esc;
+  const py = (e.clientY - b.top - (lejos ? (b.height - c.height * esc) / 2 : 0)) / esc;
+  const d = ultimo.discos.filter((m) => m.estado !== 'ref')
+    .map((m) => [Math.hypot(m.x - px, m.y - py) / m.r, m]).filter(([q]) => q < 1.1).sort((a, z) => a[0] - z[0])[0]?.[1];
+  if (d && d.r * esc >= 15) {
+    d.cuenta = !d.cuenta;
+    d.aMano = d.cuenta !== (d.estado === 'si');
+    return pintarRevision();
   }
+  if (v.classList.toggle('cerca')) v.scrollTo(px - v.clientWidth / 2, py - v.clientHeight / 2);
 };
 
 $('contabilizar').onclick = () => {
-  const n = ultimo.monedas.length;
-  caja.sumar(moneda.id, n, ultimo.dudas.length);
+  const n = ultimo.discos.filter((d) => d.cuenta).length;
+  caja.sumar(moneda.id, n, ultimo.discos.filter((d) => !d.cuenta && d.estado === 'no').length);
   enviarMuestra(lienzo, ultimo, moneda.id);
   irAInicio(moneda.id);
   mensaje(`${plural(n, 'moneda', 'monedas')} de ${moneda.nombre}`);
@@ -253,7 +317,7 @@ function irAResumen() {
   }));
   $('total-monedas').textContent = t.n.toLocaleString('es-ES');
   $('total-resumen').textContent = euros(t.centimos);
-  $('aviso-resumen').textContent = t.dudas ? `Has aceptado ${zonas(t.dudas)}. Suma esas monedas a mano.` : '';
+  $('aviso-resumen').textContent = t.dudas ? `${plural(t.dudas, 'moneda se quedó', 'monedas se quedaron')} en rojo sin contar.` : '';
   ocultarMensaje();
   mostrar('resumen');
 }

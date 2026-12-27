@@ -5,14 +5,15 @@
  *
  *   detectar(cv, { data, width, height }, { moneda, referencia, catalogo })  ->  {
  *     ancho, alto,
- *     monedas:    [{ x, y, r }],                 // seguras: se cuentan (verde)
- *     dudas:      [{ puntos: [[x, y]] }],        // no se cuentan (rojo)
- *     motivos:    [{ motivo, parece, x, y }],    // por qué, uno por moneda
+ *     monedas:    [{ x, y, r }],   // seguras: se cuentan
+ *     dudas:      [{ x, y, r, motivo, parece, metal }],   // no se cuentan
  *     referencia: { x, y, r } | null,            // no se cuenta (azul)
  *     comprobado: true | false,                  // ¿se ha podido verificar el tipo?
  *     error:      null | 'vacia'
  *   }
- *   motivo: 'color' | 'tamano' | 'forma' | 'ajena' (no parece de euro).  parece: id de la moneda, o null.
+ *   motivo: 'color' | 'tamano' | 'forma' (encimada o poco clara) |
+ *           'cortada' (por el borde de la imagen) | 'ajena' (no parece de euro).
+ *   parece: id de la moneda, o null.  metal: 'cobre' | 'oro' | ... | undefined.
  *
  * Cómo decide:
  *   1. Busca formas redondas: un punto es el centro de una moneda si, mirando en
@@ -54,7 +55,7 @@
     const basura = [];
     const g = (m) => (basura.push(m), m); // OpenCV no libera memoria solo
     const salida = (extra) => Object.assign(
-      { ancho: W, alto: H, monedas: [], dudas: [], motivos: [], referencia: null, comprobado: false, error: null }, extra);
+      { ancho: W, alto: H, monedas: [], dudas: [], referencia: null, comprobado: false, error: null }, extra);
     const niveles = new Map();
     const R0 = A.radioMinimo * LARGO;
 
@@ -76,13 +77,14 @@
       // 2. De qué metal es cada disco y qué tamaño debe tener la moneda elegida.
       const tono = mitadDeTamano(foto);
       const fuertes = discosFuertes(discos);
+      const frio = luzFria(tono, fuertes);
       fuertes.forEach((d) => { ponerMetal(d); });
       aclarar(fuertes);
       if (!fuertes.length) return salida({ error: 'vacia' });
 
       const compatibles = (d) => catalogo.filter((m) => d.metal === m.metal
         || (d.metal === 'dudoso' && !bimetal(m.id)));
-      function ponerMetal(d) { Object.assign(d, metal(tono, d)); }
+      function ponerMetal(d) { Object.assign(d, metal(tono, d, frio)); }
       const vale = (d) => d.metal === elegida.metal;
       // Si se cuentan justo las del tipo de referencia, no se aparta ninguna.
       const ref = referencia && referencia !== moneda
@@ -102,7 +104,13 @@
           .sort((x, y) => x[0] - y[0]);
         return a[0] < 5 && b[0] - a[0] > 0.8 ? a[1].id : null;
       };
-      if (escala) for (const d of fuertes) afinarMetal(d);
+      // Con escala, una "de 1 €" del tamaño de una de 10 cént. es un reflejo.
+      const imposible = (d) => bimetal(d.metal) && d !== ref
+        && Math.abs((d.r * 2) / escala / catalogo.find((m) => m.metal === d.metal).mm - 1) > 0.09;
+      if (escala) for (const d of fuertes) {
+        if (imposible(d)) Object.assign(d, { metal: 'dudoso', tono: 0.01 });
+        afinarMetal(d);
+      }
       function afinarMetal(d) {
         const id = parecida(d);
         if (id && !bimetal(id)) d.metal = catalogo.find((m) => m.id === id).metal;
@@ -152,6 +160,12 @@
         if (c === ref) continue;
         if (vale(c)) delColor.push(c); else rechazar(c, c.metal === 'ajena' ? 'ajena' : 'color');
       }
+      for (const c of discos) {
+        if (cortada(c) && c.borde >= 0.9 && marcada(c, 0.35) && Math.abs(c.r / Rv - 1) < 0.7
+          && reales.every((m) => dist(m, c) > 0.75 * (m.r + c.r)) && dudas.every((m) => dist(m, c) > 0.75 * (m.r + c.r))) {
+          dudas.push({ ...c, motivo: 'cortada', parece: null });
+        }
+      }
       let monedas = [];
       if (bimetal(moneda)) monedas = delColor; // el color ya las identifica
       else {
@@ -168,7 +182,7 @@
       };
       const nueva = (c, d) => reales.every((m) => dist(m, c) >= 0.3 * m.r) && dudas.every((m) => dist(m, c) > d * Rv);
       for (const c of todos) {
-        if (c.borde < A.bordeDuda || !marcada(c, 0.2) || !nueva(c, 0.6)) continue;
+        if (c.borde < A.bordeDuda || cortada(c) || !marcada(c, 0.2) || !nueva(c, 0.6)) continue;
         if (libre(c, 0.2, 'forma') && cierre(px, c, reales) >= 0.8) dudas.push({ ...c, motivo: 'forma', parece: null });
       }
       for (const b of bultos(px, fondo, reales, Rv)) {
@@ -188,8 +202,7 @@
       const punto = (c) => ({ x: c.x, y: c.y, r: c.r });
       return salida({
         monedas: firmes.map(punto),
-        dudas: contornos(dudas, Rv),
-        motivos: dudas.map((d) => ({ motivo: d.motivo, parece: d.parece, x: d.x, y: d.y })),
+        dudas: dudas.map((d) => ({ ...punto(d), motivo: d.motivo, parece: d.parece, metal: d.metal })),
         referencia: ref ? punto(ref) : null,
         comprobado: bimetal(moneda) || !!ref,
         error: firmes.length || dudas.length ? null : 'vacia',
@@ -239,8 +252,10 @@
     // Parte del contorno con un borde bien orientado, y lo marcado que es.
     function contorno(n, x, y, r, salto, fino) {
       const { w, h, gx, gy, mod, corte } = n;
-      let hay = 0, fuerza = 0;
+      let hay = 0, fuerza = 0, fuera = 0;
       for (let k = 0; k < N_ANG; k += salto) {
+        const bx = x + COS[k] * r, by = y + SEN[k] * r;
+        if (bx < 1 || by < 1 || bx > w - 2 || by > h - 2) { fuera++; continue; }
         let mejor = 0;
         for (let t = -1; t <= 1; t++) {
           const X = Math.round(x + COS[k] * (r + t)), Y = Math.round(y + SEN[k] * (r + t));
@@ -255,7 +270,10 @@
         }
         if (mejor) { hay++; fuerza += mejor; }
       }
-      return [(hay * salto) / N_ANG, (fuerza * salto) / N_ANG];
+      // De una moneda cortada por la imagen solo se juzga lo que se ve.
+      const total = N_ANG / salto, vistos = total - fuera;
+      if (vistos < 0.55 * total) return [0, 0];
+      return [hay / vistos, fuerza / vistos];
     }
 
     // Cada borde vota por los centros posibles; los más votados se comprueban.
@@ -487,22 +505,39 @@
       return { porAngulo, mediana };
     }
 
-    function metal(im, c) {
+    function calido(v) { return Math.log(v[0] / v[2]); }
+
+    // Una bandeja oscura casi no tiene color. Si se ve azulada o rojiza, es la luz
+    // (o la cámara, que tarda en adaptarse al encender la linterna): se descuenta.
+    function luzFria(im, ds) {
+      const l = [];
+      for (const c of ds) {
+        const a = anillo(im, c, [1.3, 1.45], (x, y) => ds.every((d) => d === c || Math.hypot(d.x - x, d.y - y) > d.r * 1.12));
+        if (a.porAngulo.length > 12) l.push(calido(a.mediana));
+      }
+      if (!l.length) return 0;
+      const v = l.sort((a, b) => a - b)[l.length >> 1];
+      return Math.abs(v) < 0.3 ? v - 0.07 : 0; // con más color, el fondo no es neutro
+    }
+
+    function metal(im, c, frio) {
       const centro = anillo(im, c, [0.4, 0.5, 0.6]), aro = anillo(im, c, [0.8, 0.86, 0.9]);
       if (centro.porAngulo.length < N_ANG || aro.porAngulo.length < N_ANG) return { metal: 'dudoso', tono: null };
       // Calidez: el plateado es casi 0; el dorado y el cobre pasan de 0,35.
-      const calido = (v) => Math.log(v[0] / v[2]);
-      const difs = centro.porAngulo.map((v, k) => calido(v) - calido(aro.porAngulo[k]));
-      const parte = difs.filter((v) => v > 0).length / N_ANG;
-      const dif = difs.sort((a, b) => a - b)[N_ANG >> 1];
-      const cc = calido(centro.mediana), ca = calido(aro.mediana);
-      if (ca < 0.32 && dif > 0.1 && parte > 0.88) return { metal: '2e' };
-      if (cc < 0.35 && dif < -0.04 && parte < 0.3) return { metal: '1e' };
-      if (Math.max(cc, ca) < A.plateado) return { metal: 'ajena' }; // no hay euros así
+      const wc = centro.porAngulo.map((v) => calido(v) - frio), wa = aro.porAngulo.map((v) => calido(v) - frio);
+      const parte = (f) => wc.filter((v, k) => f(v, wa[k])).length / N_ANG;
+      const dif = wc.map((v, k) => v - wa[k]).sort((a, b) => a - b)[N_ANG >> 1];
+      const cc = calido(centro.mediana) - frio, ca = calido(aro.mediana) - frio;
+      if (ca < 0.33 && dif > 0.1 && parte((v, a) => v > a) > 0.88) return { metal: '2e' };
+      // Un reflejo también blanquea, pero solo un lado: lo plateado lo es entero.
+      if (cc < 0.35 && dif < -0.04 && parte((v, a) => v < a) > 0.7 && parte((v) => v < 0.4) > 0.9) return { metal: '1e' };
+      if (Math.max(cc, ca) < A.plateado && parte((v, a) => v < 0.32 && a < 0.32) > 0.8) return { metal: 'ajena' };
 
       // El cobre es más rojo; el dorado, más amarillo. Una luz cálida sube las dos
-      // cosas a la vez, y al restarlas casi se anula.
-      const t = anillo(im, c, [0.3, 0.5, 0.7, 0.85]).mediana;
+      // cosas a la vez, y al restarlas casi se anula. Se mira la mitad con más
+      // color, donde no hay reflejos.
+      const todo = anillo(im, c, [0.3, 0.5, 0.7, 0.85]).porAngulo.sort((a, b) => calido(b) - calido(a)).slice(0, N_ANG >> 1);
+      const t = [0, 1, 2].map((q) => todo.map((v) => v[q]).sort((a, b) => a - b)[todo.length >> 1]);
       const v = Math.log(t[0] / t[1]) - 0.65 * Math.log(t[1] / t[2]);
       return { tono: v, metal: v < A.dorada ? 'oro' : v > A.cobriza ? 'cobre' : 'dudoso' };
     }
@@ -712,24 +747,6 @@
         if (a > 0.45 && a < 3 && !toca && lleno > 0.85 && Math.min(...lados) > 0.6 && Math.max(...lados) < 2.2) {
           res.push({ x: (caja.x + caja.width / 2) / e, y: (caja.y + caja.height / 2) / e, r: (Math.max(caja.width, caja.height) / 2) / e });
         }
-      }
-      return res;
-    }
-
-    function contornos(ds, R) {
-      if (!ds.length) return [];
-      const m = g(new cv.Mat(H, W, cv.CV_8UC1, new cv.Scalar(0)));
-      for (const d of ds) cv.circle(m, new cv.Point(Math.round(d.x), Math.round(d.y)),
-        Math.round(d.r + R * 0.12), new cv.Scalar(255), cv.FILLED);
-      const cont = g(new cv.MatVector()), jer = g(new cv.Mat()), res = [];
-      cv.findContours(m, cont, jer, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
-      for (let i = 0; i < cont.size(); i++) {
-        const c = g(cont.get(i)), s = g(new cv.Mat()), puntos = [];
-        cv.approxPolyDP(c, s, R * 0.04, true);
-        const v = s.data32S;
-        for (let k = 0; k < s.rows; k++) puntos.push([v[k * 2], v[k * 2 + 1]]);
-        const dentro = ds.filter((d) => cv.pointPolygonTest(c, new cv.Point(d.x, d.y), false) >= 0);
-        res.push({ motivo: dentro.every((d) => d.motivo === 'tamano') ? 'tamano' : 'forma', puntos });
       }
       return res;
     }

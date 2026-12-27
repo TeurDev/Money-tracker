@@ -4,7 +4,7 @@ Cuenta las monedas de una bandeja con la cámara del móvil. Eliges la moneda, e
 
 ![Elegir moneda, enfocar, revisar y resumen](docs/pantallas.jpg)
 
-*Las bandejas de las imágenes son simuladas.*
+*Pruebas con monedas reales sobre una funda negra.*
 
 Nació de un problema real: contar la caja al final del turno cuando la máquina de contar monedas se ha roto.
 
@@ -14,7 +14,7 @@ Nació de un problema real: contar la caja al final del turno cuando la máquina
 2. Añade a un lado **una moneda de 2 € como referencia** (o de 1 €, según lo que elijas en la pantalla de inicio). No se cuenta.
 3. Toca en la pantalla la moneda que vas a contar.
 4. Encuadra la bandeja entera, desde arriba, y deja el móvil quieto. Se captura sola; también puedes pulsar el botón.
-5. Revisa las marcas. Toca la imagen para verla de cerca.
+5. Revisa las marcas. Cada moneda lleva escrito lo que parece. **Toca una moneda** para contarla o quitarla a mano; toca fuera para ampliar.
    - **Círculo verde:** moneda contada.
    - **Borde rojo:** no es la moneda elegida, o está encimada o poco clara. **No se cuenta**, y se explica por qué.
    - **Círculo azul:** la moneda de referencia.
@@ -52,6 +52,8 @@ HTML, CSS y JavaScript, sin servidor, sin compilar y sin dependencias que instal
 5. En verde, solo lo que coincide en metal y tamaño con la moneda elegida.
 6. En rojo, el resto, además de contornos a medias, montones y monedas que asoman por debajo de otra. Lo que no destaca como una moneda (un nudo de la madera) se descarta.
 
+Lo anterior se repite con hasta tres fotogramas seguidos. Un reflejo o un temblor cambia de uno a otro; una moneda, no. Si no hay acuerdo sobre una, sale en rojo.
+
 La regla es: **ante la duda, rojo**.
 
 | Archivo | Qué hace |
@@ -60,6 +62,7 @@ La regla es: **ante la duda, rojo**.
 | `js/camara.js` | Vídeo, detección de quietud y captura |
 | `js/detector.js` | Puerta de entrada al detector |
 | `js/worker-opencv.js`, `js/detector-opencv.js` | El detector actual |
+| `js/consenso.js` | Compara varios fotogramas y vota |
 | `js/caja.js` | Totales |
 | `js/envio.js` | Envío de fotos para entrenar la IA (apagado) |
 | `js/config.js` | Ajustes |
