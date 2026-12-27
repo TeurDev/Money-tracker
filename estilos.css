@@ -1,0 +1,179 @@
+@font-face {
+  font-family: "Archivo";
+  src: url("fuentes/archivo.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+}
+
+:root {
+  --bandeja: #22272c;
+  --hueco: #181c20;
+  --linea: #3b434a;
+  --claro: #f1f3f4;
+  --suave: #aab4bc;
+  --cobre: #c98258;
+  --oro: #dcb658;
+  --niquel: #d3d8db;
+  --bien: #3ddc84;
+  --mal: #ff6b5e;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  background: var(--bandeja);
+  color: var(--claro);
+  font: 500 1.0625rem/1.35 "Archivo", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+.pantalla {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  max-width: 30rem;
+  margin: 0 auto;
+  padding: max(1rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom));
+}
+
+h1 { margin: .5rem 0 1rem; font-size: 1.625rem; line-height: 1.1; font-weight: 700; font-stretch: 88%; text-wrap: balance; }
+p { margin: 0; }
+
+/* Botones */
+.boton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 3.5rem;
+  padding: 0 1.25rem;
+  border: 2px solid var(--linea);
+  border-radius: .75rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.boton.principal { border-color: var(--claro); background: var(--claro); color: var(--hueco); }
+.boton.texto { min-height: 2.75rem; padding: 0 .75rem; margin-left: -.75rem; border: 0; }
+.boton:active, .moneda:active { opacity: .7; }
+.boton:disabled { opacity: .4; }
+:focus-visible { outline: 3px solid var(--claro); outline-offset: 3px; }
+
+/* Inicio: la bandeja con las ocho monedas a su tamaño relativo real */
+.monedas { flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(5.75rem, 1fr); gap: .5rem; }
+.moneda {
+  display: grid;
+  grid-template-columns: 5rem 1fr;
+  align-items: center;
+  gap: .25rem;
+  padding: .25rem;
+  border: 0;
+  border-radius: .75rem;
+  background: var(--hueco);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.disco {
+  display: grid;
+  place-items: center;
+  width: calc(var(--mm) * .176rem);
+  aspect-ratio: 1;
+  justify-self: center;
+  border-radius: 50%;
+  background: var(--centro);
+  box-shadow: inset 0 0 0 calc(var(--mm) * var(--aro) * 1rem) var(--metal), inset 0 0 0 calc(var(--mm) * var(--aro) * 1rem + 1px) #0003;
+  color: #1c1a17;
+  font-weight: 800;
+  font-stretch: 78%;
+  font-size: calc(var(--mm) * .068rem);
+  line-height: 1;
+}
+.apunte { line-height: 1.2; }
+.apunte strong { display: block; font-size: 1.375rem; font-weight: 700; }
+.apunte span { color: var(--suave); font-size: .9375rem; }
+.recien { animation: recien 1.2s ease-out; }
+@keyframes recien { from { background: #4a555e; } }
+
+.pie { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-top: 1rem; }
+.total span { display: block; color: var(--suave); font-size: .9375rem; }
+.total strong { font-size: 1.75rem; line-height: 1.1; font-weight: 750; font-stretch: 88%; }
+
+/* Cámara y revisión */
+.barra { display: flex; align-items: center; justify-content: space-between; min-height: 2.75rem; }
+.contando strong { font-size: 1.375rem; font-weight: 800; }
+.visor {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 12rem;
+  margin: .5rem -1rem 0;
+  background: var(--hueco);
+  overflow: hidden;
+}
+.visor video, .visor canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.pista { min-height: 3.25rem; padding-top: .75rem; text-align: center; text-wrap: balance; }
+.controles { display: flex; justify-content: center; padding: .5rem 0; }
+.alternativa { flex-direction: column; gap: .75rem; }
+.alternativa input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.alternativa label:focus-within { outline: 3px solid var(--claro); outline-offset: 3px; }
+
+.disparador {
+  width: 5.25rem;
+  aspect-ratio: 1;
+  padding: 7px;
+  border: 0;
+  border-radius: 50%;
+  background: conic-gradient(var(--bien) calc(var(--quieto, 0) * 1turn), var(--linea) 0);
+  cursor: pointer;
+}
+.disparador span { display: block; height: 100%; border: 4px solid var(--bandeja); border-radius: 50%; background: var(--claro); }
+.disparador:disabled { opacity: .4; }
+
+.ampliable { overflow: auto; overscroll-behavior: contain; cursor: zoom-in; }
+.ampliable.cerca { cursor: zoom-out; }
+.ampliable.cerca canvas { position: static; display: block; width: auto; height: auto; max-width: none; }
+
+.resultado { padding: .875rem 0; }
+.cuenta { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; font-size: 1.375rem; }
+.cuenta strong { font-size: 2.25rem; line-height: 1; font-weight: 800; font-stretch: 85%; }
+.aviso { min-height: 1.5rem; padding-top: .375rem; color: var(--mal); font-weight: 650; }
+.aviso.bien { color: var(--bien); }
+.acciones { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .75rem; }
+
+/* Resumen */
+table { width: 100%; border-collapse: collapse; font-size: 1.1875rem; }
+th { font-weight: 650; text-align: left; }
+thead th { color: var(--suave); font-size: .9375rem; font-weight: 500; }
+td, thead th:not(:first-child) { text-align: right; }
+th, td { padding: .625rem 0; border-bottom: 1px solid var(--linea); }
+tfoot th, tfoot td { border: 0; font-size: 1.5rem; font-weight: 800; }
+#resumen .acciones { margin-top: auto; padding-top: 1rem; }
+
+.mensaje {
+  position: fixed;
+  left: 50%;
+  bottom: calc(6.5rem + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  width: max-content;
+  max-width: calc(100vw - 2rem);
+  padding: .25rem .5rem .25rem 1rem;
+  border-radius: .75rem;
+  background: var(--claro);
+  color: var(--hueco);
+}
+.mensaje button { min-height: 2.75rem; padding: 0 .75rem; border: 0; background: none; color: inherit; font: inherit; font-weight: 750; text-decoration: underline; cursor: pointer; }
+
+@media (max-height: 700px) { .monedas { grid-auto-rows: minmax(5.25rem, 1fr); } h1 { margin: 0 0 .75rem; } }
+@media (prefers-reduced-motion: reduce) { .recien { animation: none; } }
+#revision .acciones { grid-template-columns: 2fr 3fr; grid-auto-flow: row; }
