@@ -20,7 +20,8 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   const guardado = () => caches.match(e.request, { ignoreSearch: true });
-  const red = () => fetch(e.request).then((r) => {
+  // "no-cache" = preguntar siempre si hay versión nueva antes de usar la copia.
+  const red = () => fetch(e.request, { cache: 'no-cache' }).then((r) => {
     if (r.ok) { const copia = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copia)); }
     return r;
   });

@@ -7,315 +7,300 @@
  *     ancho, alto,
  *     monedas: [{ x, y, r }],                 // seguras: se cuentan (verde)
  *     dudas:   [{ motivo, puntos: [[x, y]] }] // no se cuentan (rojo)
- *     error:   null | 'sin-bandeja' | 'vacia'
+ *     error:   null | 'vacia'
  *   }
  *
- * Regla de oro: ante la duda, rojo. Todo lo que destaca sobre la bandeja y no
- * queda explicado por una moneda clara se devuelve como duda, nunca se calla.
+ * No se fía del brillo ni del color del fondo, que cambian con la luz y la
+ * textura. Busca formas redondas: un punto es el centro de una moneda si, mirando
+ * en todas direcciones, hay un borde a la misma distancia. Ante la duda, rojo.
  */
 (function (global) {
   'use strict';
 
   // Todos los valores que se pueden retocar con fotos reales están aquí.
   const AJUSTES = {
-    bandejaMinima: 0.2,      // parte de la imagen que debe ocupar el fondo negro
-    contrasteMinimo: 16,     // cuánto debe destacar una moneda sobre el fondo (0-255)
-    radioMinimo: 0.006,      // radio mínimo de moneda, respecto al lado largo
-    bordeVisible: 0.64,      // parte del contorno que debe verse para fiarse
-    relleno: 0.93,           // parte del círculo que debe ser moneda
+    radioMinimo: 0.0135,     // radio de moneda más pequeño y más grande que se
+    radioMaximo: 0.12,       //   busca, respecto al lado largo de la imagen
+    bordeSeguro: 0.68,       // parte del contorno que debe verse para contarla
+    bordeDuda: 0.45,         // con menos que eso, ni siquiera es una duda
+    contrasteMinimo: 7,      // diferencia mínima entre moneda y alrededores (0-255)
     separacion: 1.5,         // distancia mínima entre centros, en radios
-    toleranciaTamano: 0.07,  // diferencia de tamaño máxima respecto a sus vecinas
-    restoMinimo: 0.06,       // trozo sin explicar que ya cuenta como duda (en monedas)
+    toleranciaTamano: 0.08,  // diferencia de tamaño máxima respecto a sus vecinas
+    ruido: 1.5,              // cuánto debe superar un borde a la textura del fondo
   };
 
-  const TAU = Math.PI * 2;
-  const N_ANG = 72;
-  const COS = Array.from({ length: N_ANG }, (_, i) => Math.cos((i * TAU) / N_ANG));
-  const SEN = Array.from({ length: N_ANG }, (_, i) => Math.sin((i * TAU) / N_ANG));
+  const N_ANG = 48;
+  const COS = Array.from({ length: N_ANG }, (_, i) => Math.cos((i * 2 * Math.PI) / N_ANG));
+  const SEN = Array.from({ length: N_ANG }, (_, i) => Math.sin((i * 2 * Math.PI) / N_ANG));
+  const PASO = 1.25; // entre un tamaño buscado y el siguiente
+  const Q = 13;      // radio, en píxeles, al que se reduce cada tamaño para buscarlo
 
   function detectar(cv, imagen, ajustes) {
     const A = Object.assign({}, AJUSTES, ajustes);
-    const W = imagen.width, H = imagen.height, N = W * H;
+    const W = imagen.width, H = imagen.height, LARGO = Math.max(W, H);
     const basura = [];
     const g = (m) => (basura.push(m), m); // OpenCV no libera memoria solo
-    const elipse = (radio) => {
-      const k = Math.max(1, Math.round(radio)) * 2 + 1;
-      return g(cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(k, k)));
-    };
     const salida = (extra) => Object.assign(
       { ancho: W, alto: H, monedas: [], dudas: [], error: null }, extra);
+    const niveles = new Map();
+    const R0 = A.radioMinimo * LARGO;
 
     try {
-      // 1. Brillo + color. El negro no tiene ninguno de los dos; una moneda de
-      //    cobre muy oscurecida casi no brilla, pero conserva el tono marrón.
-      const rgba = g(new cv.Mat(H, W, cv.CV_8UC4));
-      rgba.data.set(imagen.data);
-      cv.GaussianBlur(rgba, rgba, new cv.Size(5, 5), 0);
-      const V = g(new cv.Mat(H, W, cv.CV_8UC1));
-      for (let i = 0, j = 0, d = rgba.data, v = V.data; i < N; i++, j += 4) {
-        const a = d[j], b = d[j + 1], c = d[j + 2];
-        const max = a > b ? (a > c ? a : c) : (b > c ? b : c);
-        const min = a < b ? (a < c ? a : c) : (b < c ? b : c);
-        const s = max + max - min;
-        v[i] = s > 255 ? 255 : s;
+      const foto = g(new cv.Mat(H, W, cv.CV_8UC4));
+      foto.data.set(imagen.data);
+
+      // 1. Buscar discos de todos los tamaños razonables.
+      let discos = [];
+      for (let k = 0; R0 * PASO ** k <= A.radioMaximo * LARGO; k++) {
+        const n = nivel(k);
+        for (const c of buscar(n, Q, 0.88, 1.13, 160, 0.76)) {
+          const m = medir({ x: c.x / n.e, y: c.y / n.e, r: c.r / n.e }, k - 3, 0.8, 1.22);
+          if (m && m.borde >= 0.8) discos.push(m);
+        }
+      }
+      discos = quitarInteriores(discos);
+
+      // 2. El tamaño que más se repite es el de las monedas de la bandeja.
+      const R = tamanoComun(discos);
+      if (!R) return salida({ error: 'vacia' });
+
+      // 3. Volver a mirar con más detalle, solo a ese tamaño.
+      const kFino = Math.round(Math.log(R / R0) / Math.log(PASO)) - 3;
+      const nf = nivel(kFino);
+      let todos = buscar(nf, R * nf.e, 0.89, 1.11, 900, A.bordeDuda * 0.9)
+        .map((c) => medir({ x: c.x / nf.e, y: c.y / nf.e, r: c.r / nf.e }, kFino, 0.84, 1.16, true))
+        .filter(Boolean);
+      const px = pequena(foto, R);
+      todos.sort((a, b) => b.borde * b.fuerza - a.borde * a.fuerza);
+
+      let monedas = [];
+      for (const c of todos) {
+        if (c.borde < A.bordeSeguro || cortada(c)) continue;
+        if (monedas.every((o) => dist(o, c) >= A.separacion * R)) monedas.push(c);
+      }
+      // Un nudo de la madera puede ser redondo, pero no destaca como una moneda.
+      const claras = monedas.filter((c) => c.borde >= 0.9);
+      const mitad = (l) => l.sort((a, b) => a - b)[l.length >> 1] || 0;
+      const fuerzaNormal = mitad(claras.map((c) => c.fuerza));
+      const contrasteNormal = mitad(claras.map((c) => contraste(px, c, monedas)).filter((v) => v < 255));
+      const marcada = (c, parte) => c.fuerza >= parte * fuerzaNormal;
+      const candidatas = monedas;
+      monedas = monedas.filter((c) => marcada(c, 0.33)
+        && contraste(px, c, candidatas) >= Math.max(A.contrasteMinimo, 0.25 * contrasteNormal));
+      const raras = tamanoRaro(monedas, R);
+      monedas = monedas.filter((m) => !raras.includes(m));
+
+      // 4. Dudas: discos de otro tamaño, contornos a medias y bultos sin explicar.
+      const dudas = raras.map((c) => ({ ...c, motivo: 'tamano' }));
+      const fondo = quitarFondo(px, monedas), muestras = colores(px, monedas);
+      const libre = (c, min, motivo) => {
+        const u = restante(px, fondo, c, monedas);
+        return u.parte >= min && u.distinta >= 0.6
+          && parecido(px, muestras, c, monedas, motivo) >= 0.6;
+      };
+      for (const c of discos) {
+        const t = c.r / R;
+        if (t > 0.55 && t < 1.7 && Math.abs(t - 1) > A.toleranciaTamano && c.borde > 0.85 && marcada(c, 0.3)
+          && monedas.every((m) => dist(m, c) > 0.75 * (m.r + c.r))
+          && dudas.every((m) => dist(m, c) > 0.6 * R) && !cortada(c) && libre(c, 0.7, 'tamano')
+          && cierre(px, c, monedas) > 0.85) {
+          dudas.push({ ...c, motivo: 'tamano' });
+        }
+      }
+      for (const c of todos) {
+        if (c.borde < A.bordeDuda || !marcada(c, 0.2)) continue;
+        if (monedas.some((m) => dist(m, c) < 0.3 * R) || dudas.some((d) => dist(d, c) < 0.6 * R)) continue;
+        if (libre(c, 0.2, 'forma') && cierre(px, c, monedas) >= 0.8) dudas.push({ ...c, motivo: 'forma' });
+      }
+      for (const b of bultos(px, fondo, monedas, R)) {
+        if (dudas.every((d) => dist(d, b) > 1.2 * R) && libre(b, 0.5, 'tamano')
+          && cierre(px, b, monedas) >= 0.8) dudas.push({ ...b, motivo: 'forma' });
       }
 
-      // 2. Bandeja: lo que queda dentro de la envolvente de la zona oscura.
-      const zona = buscarBandeja(V);
-      if (!zona) return salida({ error: 'sin-bandeja' });
+      // Una moneda encimada con una duda no es segura: todo el montón en rojo.
+      const firmes = [];
+      for (const m of monedas) {
+        if (asoma(px, muestras, m, monedas)
+          || dudas.some((d) => !d.arrastrada && d.motivo === 'forma' && dist(d, m) < 1.5 * R)) {
+          dudas.push({ ...m, motivo: 'forma', arrastrada: true });
+        } else firmes.push(m);
+      }
 
-      // 3. Restar el fondo local (la luz nunca es uniforme) y separar.
-      const D = restarFondo(V);
-      const corte = Math.max(A.contrasteMinimo, 0.5 * otsuEn(D.data, zona.data));
-      const masc = g(new cv.Mat(H, W, cv.CV_8UC1));
-      umbral(D, zona, corte, masc);
-      cv.morphologyEx(masc, masc, cv.MORPH_OPEN, elipse(1));
-
-      // 4. Tamaño típico de moneda en esta imagen.
-      const R = radioTipico(masc);
-      if (!R) return salida({ error: 'vacia' });
-      taparHuecos(masc, 0.045 * Math.PI * R * R);
-
-      // 5. Buscar círculos de ese tamaño y comprobar cada uno.
-      const gx = g(new cv.Mat()), gy = g(new cv.Mat());
-      cv.Sobel(V, gx, cv.CV_16S, 1, 0, 3);
-      cv.Sobel(V, gy, cv.CV_16S, 0, 1, 3);
-      const bordeMin = 8 * Math.max(5, corte * 0.22);
-
-      let monedas = buscarCirculos(gx, gy, masc, R, bordeMin);
-      const malTamano = quitarTamanoRaro(monedas, R);
-      monedas = monedas.filter((m) => !malTamano.includes(m));
-
-      // 6. Lo que sobra es duda. Una moneda pegada a un resto grande también.
-      let resto = calcularResto(masc, monedas, R);
-      const sobra = resto.data;
-      const firmes = monedas.filter((m) => {
-        let toca = 0;
-        for (let k = 0; k < N_ANG; k++) {
-          const x = Math.round(m.x + COS[k] * m.r * 1.16), y = Math.round(m.y + SEN[k] * m.r * 1.16);
-          if (x >= 0 && y >= 0 && x < W && y < H && sobra[y * W + x]) toca++;
-        }
-        return toca / N_ANG < 0.22;
-      });
-      if (firmes.length !== monedas.length) resto = calcularResto(masc, firmes, R);
-
-      // Red de seguridad: algo del tamaño de una moneda que apenas destaca.
-      anadirDebiles(resto, D, zona, Math.max(12, corte * 0.4), firmes, R);
-
-      const dudas = contornosDuda(resto, R, malTamano);
       return salida({
         monedas: firmes.map((m) => ({ x: m.x, y: m.y, r: m.r })),
-        dudas,
+        dudas: contornos(dudas, R),
         error: firmes.length || dudas.length ? null : 'vacia',
       });
     } finally {
       basura.forEach((m) => m.delete());
     }
 
-    // ---------------------------------------------------------------------
+    // --- Bordes a distintas escalas ----------------------------------------
+    // En cada nivel las monedas de cierto radio miden siempre unos pocos píxeles.
+    // Reducir la imagen promedia la textura del fondo y deja los contornos.
 
-    // Las vistas .data se piden una vez y fuera del bucle: pedirlas es lento, y
-    // caducan si OpenCV reserva más memoria.
-    function umbral(D, zona, corte, salida) {
-      const d = D.data, z = zona.data, o = salida.data;
-      for (let i = 0; i < N; i++) o[i] = z[i] && d[i] > corte ? 255 : 0;
-    }
-
-    // Con distancias: igual de rápido sea cual sea el radio.
-    function adelgazar(m, radio) {
-      const d = g(new cv.Mat());
-      cv.distanceTransform(m, d, cv.DIST_L2, 5);
-      const o = m.data, v = d.data32F;
-      for (let i = 0; i < N; i++) o[i] = v[i] > radio ? 255 : 0;
-    }
-    function engordar(m, radio) {
-      cv.bitwise_not(m, m); adelgazar(m, radio); cv.bitwise_not(m, m);
-    }
-    function abrir(m, radio) { adelgazar(m, radio); engordar(m, radio); }
-
-    function buscarBandeja(V) {
-      const e = 400 / Math.max(W, H);
-      const peq = g(new cv.Mat()), osc = g(new cv.Mat());
-      cv.resize(V, peq, new cv.Size(Math.round(W * e), Math.round(H * e)), 0, 0, cv.INTER_AREA);
-      const t = cv.threshold(peq, osc, 0, 255, cv.THRESH_BINARY_INV + cv.THRESH_OTSU);
-      // Bandeja vacía o casi: Otsu partiría el ruido del propio negro.
-      if (t < 45) cv.threshold(peq, osc, 45, 255, cv.THRESH_BINARY_INV);
-      cv.morphologyEx(osc, osc, cv.MORPH_OPEN, elipse(1));
-      const cont = g(new cv.MatVector()), jer = g(new cv.Mat());
-      cv.findContours(osc, cont, jer, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
-      let mejor = null, area = 0;
-      for (let i = 0; i < cont.size(); i++) {
-        const c = g(cont.get(i)), a = cv.contourArea(c);
-        if (a > area) { area = a; mejor = c; }
+    function nivel(k) {
+      const e = Math.min(1, Q / (R0 * PASO ** k));
+      const clave = e.toFixed(4);
+      if (niveles.has(clave)) return niveles.get(clave);
+      const w = Math.round(W * e), h = Math.round(H * e), n = w * h;
+      const p = new cv.Mat(), sx = new cv.Mat(), sy = new cv.Mat();
+      cv.resize(foto_(), p, new cv.Size(w, h), 0, 0, cv.INTER_AREA);
+      cv.GaussianBlur(p, p, new cv.Size(3, 3), 0);
+      cv.Sobel(p, sx, cv.CV_16S, 1, 0, 3);
+      cv.Sobel(p, sy, cv.CV_16S, 0, 1, 3);
+      const X = sx.data16S, Y = sy.data16S;
+      const gx = new Float32Array(n), gy = new Float32Array(n), mod = new Float32Array(n);
+      const hist = new Uint32Array(1024);
+      for (let i = 0, j = 0; i < n; i++, j += 4) {
+        // El canal de color con el borde más marcado.
+        let c = j, m = X[j] * X[j] + Y[j] * Y[j];
+        for (let q = j + 1; q < j + 3; q++) {
+          const v = X[q] * X[q] + Y[q] * Y[q];
+          if (v > m) { m = v; c = q; }
+        }
+        gx[i] = X[c] / 8; gy[i] = Y[c] / 8; mod[i] = Math.sqrt(m) / 8;
+        hist[Math.min(1023, (mod[i] * 8) | 0)]++;
       }
-      if (!mejor || area < A.bandejaMinima * peq.rows * peq.cols) return null;
-      const hull = g(new cv.Mat());
-      cv.convexHull(mejor, hull);
-      const lista = g(new cv.MatVector()); lista.push_back(hull);
-      const z = g(cv.Mat.zeros(peq.rows, peq.cols, cv.CV_8UC1));
-      cv.drawContours(z, lista, 0, new cv.Scalar(255), cv.FILLED);
-      const zona = g(new cv.Mat());
-      cv.resize(z, zona, new cv.Size(W, H), 0, 0, cv.INTER_NEAREST);
-      return zona;
+      p.delete(); sx.delete(); sy.delete();
+      let suma = 0, q = 0;
+      while (suma < n / 2) suma += hist[q++];
+      const r = { e, w, h, gx, gy, mod, corte: Math.max(2, (A.ruido * q) / 8) };
+      niveles.set(clave, r);
+      return r;
     }
+    function foto_() { return basura[0]; }
 
-    function restarFondo(V) {
-      const e = 200 / Math.max(W, H);
-      const p = g(new cv.Mat());
-      cv.resize(V, p, new cv.Size(Math.round(W * e), Math.round(H * e)), 0, 0, cv.INTER_AREA);
-      cv.erode(p, p, elipse(14));
-      cv.GaussianBlur(p, p, new cv.Size(31, 31), 0);
-      const fondo = g(new cv.Mat()), D = g(new cv.Mat());
-      cv.resize(p, fondo, new cv.Size(W, H), 0, 0, cv.INTER_LINEAR);
-      cv.subtract(V, fondo, D);
-      return D;
-    }
-
-    function otsuEn(datos, zona) {
-      const h = new Float64Array(256);
-      let n = 0, suma = 0;
-      for (let i = 0; i < N; i++) if (zona[i]) { h[datos[i]]++; n++; suma += datos[i]; }
-      let w = 0, s = 0, mejor = 0, corte = 0;
-      for (let t = 0; t < 256; t++) {
-        w += h[t]; s += t * h[t];
-        if (!w || w === n) continue;
-        const dif = s / w - (suma - s) / (n - w), v = w * (n - w) * dif * dif;
-        if (v > mejor) { mejor = v; corte = t; }
+    // Parte del contorno con un borde bien orientado, y lo marcado que es.
+    function contorno(n, x, y, r, salto, fino) {
+      const { w, h, gx, gy, mod, corte } = n;
+      let hay = 0, fuerza = 0;
+      for (let k = 0; k < N_ANG; k += salto) {
+        let mejor = 0;
+        for (let t = -1; t <= 1; t++) {
+          const X = Math.round(x + COS[k] * (r + t)), Y = Math.round(y + SEN[k] * (r + t));
+          if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+          const i = Y * w + X, m = mod[i];
+          if (m <= corte) continue;
+          const a = Math.abs(gx[i] * COS[k] + gy[i] * SEN[k]);
+          if (a <= 0.88 * m) continue;
+          // Para medir cuenta más el borde que cae justo en el radio pedido.
+          const v = Math.min(a, 40) * (fino && t ? 0.5 : 1);
+          if (v > mejor) mejor = v;
+        }
+        if (mejor) { hay++; fuerza += mejor; }
       }
-      return corte;
+      return [(hay * salto) / N_ANG, (fuerza * salto) / N_ANG];
     }
 
-    function radioTipico(masc) {
-      const minimo = A.radioMinimo * Math.max(W, H);
-      const votos = []; // [radio, peso]
-      const cont = g(new cv.MatVector()), jer = g(new cv.Mat());
-      const llena = g(cv.Mat.zeros(H, W, cv.CV_8UC1));
-      cv.findContours(masc, cont, jer, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_NONE);
-      for (let i = 0; i < cont.size(); i++) {
-        const c = g(cont.get(i)), a = cv.contourArea(c), r = Math.sqrt(a / Math.PI);
-        if (r < minimo) continue;
-        const per = cv.arcLength(c, true);
-        if ((4 * Math.PI * a) / (per * per) > 0.8) votos.push([r, 2 * r]);
-      }
-      // Monedas que se tocan: el punto más interior de cada una también da su radio.
-      const cerr = g(new cv.Mat()), dist = g(new cv.Mat()), max = g(new cv.Mat());
-      cv.morphologyEx(masc, cerr, cv.MORPH_CLOSE, elipse(2));
-      taparHuecos(cerr, Math.PI * minimo * minimo * 0.25);
-      cv.distanceTransform(cerr, dist, cv.DIST_L2, 5);
-      const lado = Math.round(minimo) * 2 + 1;
-      cv.dilate(dist, max, g(cv.Mat.ones(lado, lado, cv.CV_8U)));
-      const d = dist.data32F, m = max.data32F;
-      for (let i = 0; i < N; i++) if (d[i] >= minimo && d[i] === m[i]) votos.push([d[i], d[i] * 0.5]);
-      if (!votos.length) return 0;
-      let mejor = 0, centro = 0;
-      for (const [r] of votos) {
-        let p = 0, s = 0;
-        for (const [q, w] of votos) if (Math.abs(q / r - 1) < 0.06) { p += w; s += q * w; }
-        if (p > mejor) { mejor = p; centro = s / p; }
-      }
-      return centro;
-    }
-
-    function taparHuecos(m, areaMax) {
-      const cont = g(new cv.MatVector()), jer = g(new cv.Mat());
-      cv.findContours(m, cont, jer, cv.RETR_CCOMP, cv.CHAIN_APPROX_NONE);
-      for (let i = 0; i < cont.size(); i++) {
-        if (jer.data32S[i * 4 + 3] < 0) continue;
-        const c = g(cont.get(i));
-        if (cv.contourArea(c) < areaMax) cv.drawContours(m, cont, i, new cv.Scalar(255), cv.FILLED);
-      }
-    }
-
-    function buscarCirculos(gx, gy, masc, R, bordeMin) {
-      // Cada borde vota por los centros posibles, a la mitad de resolución.
-      const w = W >> 1, h = H >> 1;
-      const acum = g(cv.Mat.zeros(h, w, cv.CV_32FC1)), a = acum.data32F;
-      let GX = gx.data16S, GY = gy.data16S, M = masc.data;
-      const r0 = R * 0.9, r1 = R * 1.1, paso = Math.max(1, R * 0.03);
-      for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
-        const i = y * W + x, dx = GX[i], dy = GY[i];
-        if (Math.abs(dx) + Math.abs(dy) < bordeMin) continue;
-        if (!M[i] && !M[i - 1] && !M[i + 1] && !M[i - W] && !M[i + W]) continue;
-        const mod = Math.hypot(dx, dy);
-        if (mod < bordeMin) continue;
-        const ux = dx / mod, uy = dy / mod;
-        for (let r = r0; r <= r1; r += paso) for (let s = -1; s <= 1; s += 2) {
-          const px = (x + s * ux * r) >> 1, py = (y + s * uy * r) >> 1;
-          if (px >= 0 && py >= 0 && px < w && py < h) a[py * w + px] += s > 0 ? 1 : 0.5;
+    // Cada borde vota por los centros posibles; los más votados se comprueban.
+    function buscar(n, q, b0, b1, maximo, minimo) {
+      const { w, h, gx, gy, mod, corte } = n;
+      const votos = new cv.Mat(h, w, cv.CV_32FC1, new cv.Scalar(0)), pico = new cv.Mat();
+      const v = votos.data32F;
+      for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+        const i = y * w + x, m = mod[i];
+        if (m <= corte) continue;
+        const ux = gx[i] / m, uy = gy[i] / m;
+        for (let r = q * b0; r <= q * b1; r++) for (let s = -1; s <= 1; s += 2) {
+          const X = Math.round(x + s * ux * r), Y = Math.round(y + s * uy * r);
+          if (X >= 0 && Y >= 0 && X < w && Y < h) v[Y * w + X]++;
         }
       }
-      cv.GaussianBlur(acum, acum, new cv.Size(0, 0), Math.max(1, R * 0.04));
-      const pico = g(new cv.Mat());
-      cv.dilate(acum, pico, elipse(R * 0.2));
-      GX = gx.data16S; GY = gy.data16S; M = masc.data;
-      let tope = 0;
-      const ac = acum.data32F, pi = pico.data32F;
-      for (let i = 0; i < ac.length; i++) if (ac[i] > tope) tope = ac[i];
-      const cand = [];
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        const v = ac[y * w + x];
-        if (v > tope * 0.12 && v === pi[y * w + x]) {
-          if (M[y * 2 * W + x * 2]) cand.push(afinar(x * 2, y * 2));
+      cv.GaussianBlur(votos, votos, new cv.Size(0, 0), Math.max(1, q * 0.06));
+      const lado = Math.round(q * 0.22) * 2 + 1, nucleo = cv.Mat.ones(lado, lado, cv.CV_8U);
+      cv.dilate(votos, pico, nucleo);
+      const a = votos.data32F, b = pico.data32F, puntos = [];
+      for (let i = 0; i < a.length; i++) if (a[i] === b[i] && a[i] > 0.8) puntos.push([a[i], i]);
+      votos.delete(); pico.delete(); nucleo.delete();
+      puntos.sort((p, r) => r[0] - p[0]);
+      const res = [];
+      for (const [, i] of puntos.slice(0, maximo)) {
+        const x0 = i % w, y0 = (i / w) | 0, e = Math.max(1, q * 0.06);
+        let m = { p: -1 }, vistazo = 0;
+        for (let r = q * b0; r <= q * b1 + 0.01; r += Math.max(1.5, q * 0.08)) {
+          vistazo = Math.max(vistazo, contorno(n, x0, y0, r, 4)[0]);
         }
+        if (vistazo < minimo * 0.6) continue; // descartar pronto lo que no promete
+        for (let r = q * b0; r <= q * b1 + 0.01; r += Math.max(0.8, q * 0.04)) {
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+            const [hay, f] = contorno(n, x0 + dx * e, y0 + dy * e, r, 2);
+            if (hay + f / 200 > m.p) m = { p: hay + f / 200, borde: hay, x: x0 + dx * e, y: y0 + dy * e, r };
+          }
+        }
+        if (m.borde >= minimo) res.push(m);
       }
-      const buenos = cand
-        .filter((c) => c.borde >= A.bordeVisible && c.relleno >= A.relleno)
-        .sort((p, q) => q.borde * q.nitidez - p.borde * p.nitidez);
+      return res;
+    }
+
+    // Afina centro y radio con más resolución. De varios anillos concéntricos
+    // (relieve, borde interior de las de 1 y 2 €) se queda con el de fuera.
+    function medir(c, k, b0, b1, aFondo) {
+      const n = nivel(k), e = n.e;
+      let x = c.x * e, y = c.y * e, r = c.r * e, m = null;
+      for (let v = 0; v < 2; v++) {
+        const paso = v ? 0.5 : Math.max(1, r * 0.05);
+        const anillos = [];
+        for (let q = v ? r - 1.5 : r * b0; q <= (v ? r + 1.5 : r * b1); q += v ? 0.5 : Math.max(0.7, r * 0.025)) {
+          let mejor = null;
+          const m0 = v || aFondo ? 2 : 1;
+          for (let i = -m0; i <= m0; i++) for (let j = -m0; j <= m0; j++) {
+            const [hay, f] = contorno(n, x + i * paso, y + j * paso, q, v ? 1 : 2, true);
+            const p = hay * 20 + f;
+            if (!mejor || p > mejor.p) mejor = { p, borde: hay, fuerza: f, x: x + i * paso, y: y + j * paso, r: q };
+          }
+          anillos.push(mejor);
+        }
+        const tope = Math.max(...anillos.map((a) => a.p));
+        if (v) m = anillos.find((a) => a.p === tope);
+        else {
+          // El máximo local más exterior que siga siendo fuerte.
+          for (let i = anillos.length - 1; i >= 0 && !m; i--) {
+            const a = anillos[i];
+            if (a.p >= 0.8 * tope && a.p >= (anillos[i - 1]?.p ?? 0) && a.p >= (anillos[i + 1]?.p ?? 0)) m = a;
+          }
+        }
+        if (!m) return null;
+        x = m.x; y = m.y; r = m.r;
+      }
+      return { x: x / e, y: y / e, r: r / e, borde: m.borde, fuerza: m.fuerza };
+    }
+
+    // --- Elegir ------------------------------------------------------------
+
+    function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+    function cortada(c) {
+      return Math.max(c.r - c.x, c.r - c.y, c.x + c.r - W, c.y + c.r - H) > c.r * 0.08;
+    }
+
+    // Los dibujos de una moneda también forman círculos: fuera los que caen dentro
+    // de otro disco mejor, y las repeticiones del mismo.
+    function quitarInteriores(ds) {
+      const valor = (d) => d.borde ** 3 * d.fuerza * Math.sqrt(d.r);
+      const orden = ds.map((d) => ({ ...d, valor: valor(d) })).sort((a, b) => b.valor - a.valor);
       const ok = [];
-      for (const c of buenos) {
-        if (ok.every((o) => Math.hypot(o.x - c.x, o.y - c.y) >= A.separacion * R)) ok.push(c);
+      for (const d of orden) {
+        if (ok.every((o) => dist(o, d) > Math.max(o.r, d.r) * 0.85)) ok.push(d);
       }
       return ok;
+    }
 
-      function borde(cx, cy, r, salto) {
-        let n = 0, s = 0;
-        for (let k = 0; k < N_ANG; k += salto) {
-          let mejor = 0;
-          for (let t = -1; t <= 1; t++) {
-            const q = r + t;
-            const x = Math.round(cx + COS[k] * q), y = Math.round(cy + SEN[k] * q);
-            if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1) continue;
-            const i = y * W + x, p = Math.abs(GX[i] * COS[k] + GY[i] * SEN[k]);
-            if (p > mejor) mejor = p;
-          }
-          if (mejor > bordeMin) n++;
-          s += Math.min(mejor, bordeMin * 6);
+    function tamanoComun(ds) {
+      let mejor = 0, R = 0;
+      for (const a of ds) {
+        let peso = 0, suma = 0;
+        for (const b of ds) if (Math.abs(b.r / a.r - 1) < 0.08) {
+          const p = b.borde ** 4 * b.fuerza * b.r * b.r;
+          peso += p; suma += p * b.r;
         }
-        const total = N_ANG / salto;
-        return [n / total, s / (total * bordeMin * 6)];
+        if (peso > mejor) { mejor = peso; R = suma / peso; }
       }
-
-      function afinar(x0, y0) {
-        let m = { p: -1 };
-        const probar = (x, y, r, salto) => {
-          const [b, n] = borde(x, y, r, salto);
-          if (b + n > m.p) m = { p: b + n, x, y, r, borde: b, nitidez: n };
-        };
-        const e = Math.max(1, R * 0.05);
-        for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++)
-          for (let r = R * 0.86; r <= R * 1.14; r += Math.max(1, R * 0.025)) probar(x0 + i * e, y0 + j * e, r, 3);
-        for (let v = 0; v < 2; v++) {
-          const b = m;
-          if (!v) m = { p: -1 };
-          for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++)
-            probar(b.x + i, b.y + j, b.r + k * 0.6, 1);
-        }
-        let dentro = 0, total = 0;
-        for (let k = 0; k < N_ANG; k += 2) for (const f of [0.2, 0.45, 0.65, 0.8, 0.92]) {
-          const x = Math.round(m.x + COS[k] * m.r * f), y = Math.round(m.y + SEN[k] * m.r * f);
-          total++;
-          if (x >= 0 && y >= 0 && x < W && y < H && M[y * W + x]) dentro++;
-        }
-        // Una moneda cortada por el borde de la imagen no es segura.
-        const fuera = Math.max(m.r - m.x, m.r - m.y, m.x + m.r - W, m.y + m.r - H) > m.r * 0.08;
-        m.relleno = fuera ? 0 : dentro / total;
-        return m;
-      }
+      return R;
     }
 
     // Con el móvil algo inclinado, el tamaño cambia poco a poco a lo largo de la
     // bandeja: se ajusta un plano y solo se señalan las que se salen de él.
-    function quitarTamanoRaro(ms, R) {
+    function tamanoRaro(ms, R) {
       if (ms.length < 4) return ms.filter((m) => Math.abs(m.r / R - 1) > A.toleranciaTamano);
       const mediana = ms.map((m) => m.r).sort((a, b) => a - b)[ms.length >> 1];
       let pl = [mediana, 0, 0];
@@ -343,71 +328,217 @@
       return [0, 1, 2].map((i) => a[i][3] / a[i][i]);
     }
 
-    function calcularResto(masc, ms, R) {
-      const resto = g(masc.clone());
-      for (const m of ms) cv.circle(resto, new cv.Point(Math.round(m.x), Math.round(m.y)),
-        Math.round(m.r * 1.07), new cv.Scalar(0), cv.FILLED);
-      cv.morphologyEx(resto, resto, cv.MORPH_OPEN, elipse(R * 0.1));
-      // Fuera migas, brillos finos y motas sueltas.
-      const cont = g(new cv.MatVector()), jer = g(new cv.Mat());
-      cv.findContours(resto, cont, jer, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_NONE);
-      const una = Math.PI * R * R;
-      const dist = g(new cv.Mat());
-      cv.distanceTransform(resto, dist, cv.DIST_L2, 3);
-      for (let i = 0; i < cont.size(); i++) {
-        const c = g(cont.get(i)), a = cv.contourArea(c);
-        const marco = cv.boundingRect(c);
-        const pegada = ms.some((m) => Math.abs(cv.pointPolygonTest(c, new cv.Point(m.x, m.y), true)) < m.r * 1.35);
-        // El canto de la bandeja: muy largo y muy fino.
-        const canto = Math.max(marco.width, marco.height) > 5 * R && grosor(dist, marco) < 0.45 * R;
-        const vale = canto ? false : pegada ? a > A.restoMinimo * una : a > 0.2 * una && grosor(dist, marco) > 0.4 * R;
-        if (!vale) cv.drawContours(resto, cont, i, new cv.Scalar(0), cv.FILLED);
-      }
-      return resto;
+    // --- Moneda frente a fondo ---------------------------------------------
+    // Imagen muy reducida (8 píxeles por radio): solo quedan los colores medios.
+
+    function pequena(foto, R) {
+      const e = Math.min(1, 8 / R), p = g(new cv.Mat());
+      cv.resize(foto, p, new cv.Size(Math.round(W * e), Math.round(H * e)), 0, 0, cv.INTER_AREA);
+      cv.GaussianBlur(p, p, new cv.Size(3, 3), 0);
+      return { e, w: p.cols, h: p.rows, d: new Uint8Array(p.data) };
     }
 
-    function grosor(dist, c) {
-      const d = dist.data32F;
-      let max = 0;
-      for (let y = c.y; y < c.y + c.height; y++) for (let x = c.x; x < c.x + c.width; x++) {
-        const v = d[y * W + x];
-        if (v > max) max = v;
+    function contraste(px, c, ms) {
+      const x = c.x * px.e, y = c.y * px.e, r = c.r * px.e;
+      const cerca = ms.filter((m) => m !== c && dist(m, c) < 2.6 * c.r);
+      let mejores = [];
+      for (let k = 0; k < N_ANG; k += 2) {
+        const fx = x + COS[k] * r * 1.28, fy = y + SEN[k] * r * 1.28;
+        if (cerca.some((m) => Math.hypot(m.x * px.e - fx, m.y * px.e - fy) < m.r * px.e * 1.1)) continue;
+        const a = color(px, x + COS[k] * r * 0.72, y + SEN[k] * r * 0.72), b = color(px, fx, fy);
+        if (a && b) mejores.push(Math.max(...[0, 1, 2].map((q) => Math.abs(a[q] - b[q]))));
       }
-      return max;
+      if (mejores.length < 5) return 255; // rodeada de monedas: no hay fondo que mirar
+      return mejores.sort((a, b) => a - b)[Math.floor(mejores.length * 0.35)];
     }
 
-    function anadirDebiles(resto, D, zona, corteBajo, ms, R) {
-      const m = g(new cv.Mat(H, W, cv.CV_8UC1));
-      umbral(D, zona, corteBajo, m);
-      for (const c of ms) cv.circle(m, new cv.Point(Math.round(c.x), Math.round(c.y)),
-        Math.round(c.r * 1.12), new cv.Scalar(0), cv.FILLED);
-      cv.morphologyEx(m, m, cv.MORPH_CLOSE, elipse(R * 0.1));
-      abrir(m, R * 0.45);
-      const cont = g(new cv.MatVector()), jer = g(new cv.Mat());
+    // Una moneda está cerrada: en cada dirección, o se ve su borde, o cambia el
+    // color, o la tapa otra. La esquina de una bandeja, en cambio, está abierta.
+    function cierre(px, c, ms) {
+      const n = nivel(Math.round(Math.log(c.r / R0) / Math.log(PASO)) - 2), corteColor = A.contrasteMinimo * 2;
+      let ok = 0;
+      for (let k = 0; k < N_ANG; k++) {
+        const x = c.x + COS[k] * c.r, y = c.y + SEN[k] * c.r;
+        if (ms.some((m) => dist(m, c) > 0.2 * m.r && Math.hypot(m.x - x, m.y - y) < m.r * 1.04)) { ok++; continue; }
+        const a = color(px, (c.x + COS[k] * c.r * 0.7) * px.e, (c.y + SEN[k] * c.r * 0.7) * px.e);
+        const b = color(px, (c.x + COS[k] * c.r * 1.3) * px.e, (c.y + SEN[k] * c.r * 1.3) * px.e);
+        if (a && b && Math.max(...[0, 1, 2].map((q) => Math.abs(a[q] - b[q]))) > corteColor) { ok++; continue; }
+        if (bordeEn(n, c, k)) ok++;
+      }
+      return ok / N_ANG;
+    }
+
+    function bordeEn(n, c, k) {
+      for (let t = -1; t <= 1; t++) {
+        const X = Math.round(c.x * n.e + COS[k] * (c.r * n.e + t)), Y = Math.round(c.y * n.e + SEN[k] * (c.r * n.e + t));
+        if (X < 0 || Y < 0 || X >= n.w || Y >= n.h) continue;
+        const i = Y * n.w + X;
+        if (n.mod[i] > n.corte && Math.abs(n.gx[i] * COS[k] + n.gy[i] * SEN[k]) > 0.88 * n.mod[i]) return true;
+      }
+      return false;
+    }
+
+    // Otra moneda que asoma por debajo: una franja pegada a esta que se parece
+    // más a una moneda que al fondo (una sombra no lo hace).
+    function asoma(px, muestras, c, ms) {
+      const cerca = vecinas(muestras, c);
+      let n = 0;
+      for (let k = 0; k < N_ANG; k++) {
+        const x = c.x + COS[k] * c.r * 1.2, y = c.y + SEN[k] * c.r * 1.2;
+        if (ms.some((m) => m !== c && Math.hypot(m.x - x, m.y - y) < m.r * 1.2)) continue;
+        const a = color(px, x * px.e, y * px.e);
+        if (!a) continue;
+        if (cerca.fondos.some((b) => esSombra(a, b))) continue;
+        const [aMoneda, alFondo] = distancias(cerca, a);
+        if (alFondo > 12 && aMoneda < 0.6 * alFondo) n++;
+      }
+      return n / N_ANG > 0.16;
+    }
+
+    // Una sombra es el mismo color del fondo, pero más oscuro.
+    function esSombra(a, b) {
+      const k = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / Math.max(1, b[0] ** 2 + b[1] ** 2 + b[2] ** 2);
+      return k < 1.05 && Math.hypot(...a.map((v, q) => v - k * b[q])) < 5 + 0.12 * Math.hypot(...a);
+    }
+
+    // Las monedas ya reconocidas enseñan de qué color son ellas y su bandeja.
+    function colores(px, ms) {
+      return ms.map((c) => {
+        const dentro = [], fuera = [];
+        for (let k = 0; k < N_ANG; k += 3) {
+          for (const f of [0.35, 0.7]) {
+            const a = color(px, (c.x + COS[k] * c.r * f) * px.e, (c.y + SEN[k] * c.r * f) * px.e);
+            if (a) dentro.push(a);
+          }
+          const x = c.x + COS[k] * c.r * 1.32, y = c.y + SEN[k] * c.r * 1.32;
+          if (ms.some((m) => m !== c && Math.hypot(m.x - x, m.y - y) < m.r * 1.15)) continue;
+          const b = color(px, x * px.e, y * px.e);
+          if (b) fuera.push(b);
+        }
+        const mediana = [0, 1, 2].map((q) => fuera.map((v) => v[q]).sort((a, b) => a - b)[fuera.length >> 1]);
+        return { x: c.x, y: c.y, dentro, fondo: fuera.length > 3 ? mediana : null };
+      });
+    }
+    function vecinas(muestras, c) {
+      const orden = muestras.map((m) => [dist(m, c), m]).sort((a, b) => a[0] - b[0]).map((v) => v[1]);
+      return { dentro: orden.slice(0, 6).flatMap((m) => m.dentro), fondos: orden.filter((m) => m.fondo).slice(0, 8).map((m) => m.fondo) };
+    }
+    function distancias(v, a) {
+      const lejos = (l) => l.reduce((d, b) => Math.min(d, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])), 1e3);
+      return [lejos(v.dentro), lejos(v.fondos)];
+    }
+    // Parte visible del disco que parece moneda (o, al menos, que no es bandeja).
+    function parecido(px, muestras, c, ms, motivo) {
+      const v = vecinas(muestras, c);
+      if (!v.fondos.length) return 1;
+      let n = 0, total = 0;
+      for (let k = 0; k < N_ANG; k += 2) for (const f of [0.25, 0.5, 0.75]) {
+        const x = c.x + COS[k] * c.r * f, y = c.y + SEN[k] * c.r * f;
+        if (ms.some((m) => Math.hypot(m.x - x, m.y - y) < m.r * 1.08)) continue;
+        const a = color(px, x * px.e, y * px.e);
+        if (!a) continue;
+        total++;
+        const [aMoneda, alFondo] = distancias(v, a);
+        if (motivo === 'forma' ? aMoneda < alFondo : alFondo > 14) n++;
+      }
+      return total ? n / total : 0;
+    }
+
+    function color(px, x, y) {
+      const X = Math.round(x), Y = Math.round(y);
+      if (X < 0 || Y < 0 || X >= px.w || Y >= px.h) return null;
+      const i = (Y * px.w + X) * 4;
+      return [px.d[i], px.d[i + 1], px.d[i + 2]];
+    }
+
+    // Marca lo que se distingue del fondo que tiene alrededor, sin contar lo que
+    // ya es una moneda.
+    function quitarFondo(px, ms) {
+      const { w, h, d, e } = px, n = w * h;
+      const tapa = g(new cv.Mat(h, w, cv.CV_8UC1, new cv.Scalar(1)));
+      for (const m of ms) cv.circle(tapa, new cv.Point(Math.round(m.x * e), Math.round(m.y * e)),
+        Math.ceil(m.r * e * 1.12), new cv.Scalar(0), cv.FILLED);
+      const pesos = g(new cv.Mat(h, w, cv.CV_32FC4)), pd = pesos.data32F, t = tapa.data;
+      for (let i = 0; i < n; i++) {
+        for (let q = 0; q < 3; q++) pd[i * 4 + q] = t[i] ? d[i * 4 + q] : 0;
+        pd[i * 4 + 3] = t[i];
+      }
+      const s = g(new cv.Mat());
+      cv.GaussianBlur(pesos, s, new cv.Size(0, 0), 20);
+      const f = g(new cv.Mat(h, w, cv.CV_8UC3)), fd = f.data, sd = s.data32F;
+      for (let i = 0; i < n; i++) for (let q = 0; q < 3; q++) {
+        fd[i * 3 + q] = t[i] ? d[i * 4 + q] : sd[i * 4 + q] / Math.max(1e-3, sd[i * 4 + 3]);
+      }
+      const med = g(new cv.Mat());
+      cv.medianBlur(f, med, 61); // mediana: un montón no arrastra el fondo hacia su color
+      const md = med.data, dif = new Float32Array(n);
+      for (let i = 0; i < n; i++) for (let q = 0; q < 3; q++) {
+        dif[i] = Math.max(dif[i], Math.abs(d[i * 4 + q] - md[i * 3 + q]));
+      }
+      // Cuánto se distinguen aquí las monedas buenas, para tener una referencia.
+      const cs = ms.map((m) => {
+        const i = Math.round(m.y * e) * w + Math.round(m.x * e);
+        return dif[i];
+      }).sort((a, b) => a - b);
+      const corte = Math.max(11, cs.length ? cs[cs.length >> 2] * 0.35 : 14);
+      return { dif, corte, tapa: t.slice() };
+    }
+
+    function restante(px, fondo, c, ms) {
+      const x = c.x * px.e, y = c.y * px.e, r = c.r * px.e * 0.9;
+      let total = 0, libres = 0, distintas = 0;
+      for (let Y = Math.ceil(y - r); Y <= y + r; Y++) for (let X = Math.ceil(x - r); X <= x + r; X++) {
+        if ((X - x) ** 2 + (Y - y) ** 2 > r * r) continue;
+        total++;
+        if (X < 0 || Y < 0 || X >= px.w || Y >= px.h) continue;
+        const i = Y * px.w + X;
+        if (!fondo.tapa[i]) continue;
+        libres++;
+        if (fondo.dif[i] > fondo.corte) distintas++;
+      }
+      return { parte: libres / total, distinta: libres ? distintas / libres : 0 };
+    }
+
+    // Red de seguridad: algo compacto, del tamaño de una moneda, que se distingue
+    // del fondo aunque no se le haya visto forma redonda.
+    function bultos(px, fondo, ms, R) {
+      const { w, h, e } = px, r = R * e;
+      const m = g(new cv.Mat(h, w, cv.CV_8UC1)), o = m.data;
+      for (let i = 0; i < w * h; i++) o[i] = fondo.tapa[i] && fondo.dif[i] > fondo.corte ? 255 : 0;
+      const k = Math.round(r * 0.5) * 2 + 1;
+      cv.morphologyEx(m, m, cv.MORPH_OPEN, g(cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(k, k))));
+      const cont = g(new cv.MatVector()), jer = g(new cv.Mat()), res = [];
       cv.findContours(m, cont, jer, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_NONE);
       for (let i = 0; i < cont.size(); i++) {
-        const c = g(cont.get(i)), a = cv.contourArea(c) / (Math.PI * R * R);
-        // Más grande que un montón razonable es un brillo de la bandeja.
-        if (a > 0.45 && a < 6) cv.drawContours(resto, cont, i, new cv.Scalar(255), cv.FILLED);
+        const c = g(cont.get(i)), caja = cv.boundingRect(c), a = cv.contourArea(c) / (Math.PI * r * r);
+        const lados = [caja.width, caja.height].map((v) => v / (2 * r));
+        const toca = caja.x < 2 || caja.y < 2 || caja.x + caja.width > w - 2 || caja.y + caja.height > h - 2;
+        const casco = g(new cv.Mat());
+        cv.convexHull(c, casco);
+        const lleno = cv.contourArea(c) / Math.max(1, cv.contourArea(casco));
+        if (a > 0.45 && a < 3 && !toca && lleno > 0.85 && Math.min(...lados) > 0.6 && Math.max(...lados) < 2.2) {
+          res.push({ x: (caja.x + caja.width / 2) / e, y: (caja.y + caja.height / 2) / e, r: (Math.max(caja.width, caja.height) / 2) / e });
+        }
       }
+      return res;
     }
 
-    function contornosDuda(resto, R, malTamano) {
-      const gordo = g(new cv.Mat());
-      resto.copyTo(gordo);
-      engordar(gordo, R * 0.2);
-      const cont = g(new cv.MatVector()), jer = g(new cv.Mat());
-      cv.findContours(gordo, cont, jer, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
-      const dudas = [];
+    function contornos(ds, R) {
+      if (!ds.length) return [];
+      const m = g(new cv.Mat(H, W, cv.CV_8UC1, new cv.Scalar(0)));
+      for (const d of ds) cv.circle(m, new cv.Point(Math.round(d.x), Math.round(d.y)),
+        Math.round(d.r + R * 0.12), new cv.Scalar(255), cv.FILLED);
+      const cont = g(new cv.MatVector()), jer = g(new cv.Mat()), res = [];
+      cv.findContours(m, cont, jer, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
       for (let i = 0; i < cont.size(); i++) {
-        const c = g(cont.get(i)), s = g(new cv.Mat());
-        cv.approxPolyDP(c, s, R * 0.05, true);
-        const puntos = [];
-        for (let k = 0; k < s.rows; k++) puntos.push([s.data32S[k * 2], s.data32S[k * 2 + 1]]);
-        const rara = malTamano.some((m) => cv.pointPolygonTest(c, new cv.Point(m.x, m.y), false) >= 0);
-        dudas.push({ motivo: rara ? 'tamano' : 'forma', puntos });
+        const c = g(cont.get(i)), s = g(new cv.Mat()), puntos = [];
+        cv.approxPolyDP(c, s, R * 0.04, true);
+        const v = s.data32S;
+        for (let k = 0; k < s.rows; k++) puntos.push([v[k * 2], v[k * 2 + 1]]);
+        const dentro = ds.filter((d) => cv.pointPolygonTest(c, new cv.Point(d.x, d.y), false) >= 0);
+        res.push({ motivo: dentro.every((d) => d.motivo === 'tamano') ? 'tamano' : 'forma', puntos });
       }
-      return dudas;
+      return res;
     }
   }
 

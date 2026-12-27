@@ -24,7 +24,7 @@ Para probarlo sin monedas, añade `?demo` al final de la dirección.
 
 ### Para que acierte
 
-- Bandeja negra y mate, con luz repartida y sin flash.
+- Fondo oscuro, liso y mate (la bandeja negra), con luz repartida y sin flash.
 - Si una moneda tapa a otra por completo, no hay forma de verla.
 - Si todas las monedas son del tipo equivocado, el número será correcto, pero el importe no: comprueba la moneda que has elegido.
 
@@ -36,12 +36,11 @@ Todo se calcula en el móvil. Las imágenes no se guardan ni se envían. Los tot
 
 HTML, CSS y JavaScript, sin servidor, sin compilar y sin dependencias que instalar. OpenCV.js corre en un worker para no congelar la pantalla.
 
-1. Combina brillo y color, para que el cobre oscurecido también destaque sobre el negro.
-2. Localiza la bandeja y resta el fondo, porque la luz nunca es uniforme.
-3. Calcula el tamaño típico de moneda en esa imagen.
-4. Busca círculos de ese tamaño: cada borde vota por los centros posibles.
-5. Comprueba cada círculo: contorno visible, relleno, separación y tamaño respecto a sus vecinas.
-6. Todo lo que destaca y no queda explicado por una moneda clara se marca en rojo.
+1. Reduce la imagen a varios tamaños. Eso borra la textura del fondo y conserva los contornos.
+2. Busca discos: cada borde vota por los centros posibles, y los más votados se comprueban mirando en 48 direcciones.
+3. El tamaño que más se repite es el de las monedas de la bandeja.
+4. Repasa la imagen con más detalle, solo a ese tamaño, y descarta lo que no destaca como las demás (un nudo de la madera, por ejemplo).
+5. Marca en rojo los discos de otro tamaño, los contornos a medias y las monedas que asoman por debajo de otra.
 
 La regla es: **ante la duda, rojo**.
 
@@ -62,7 +61,8 @@ Los valores están al principio de `js/detector-opencv.js`, en `AJUSTES`. Si no 
 
 ## Próximos pasos
 
-- [ ] Ajustar con fotos de bandejas reales
+- [x] Ajustar con las primeras fotos reales (tela y madera)
+- [ ] Ajustar con la bandeja negra y muchas monedas
 - [ ] Reunir fotos con sus marcas (`urlEnvio` en `js/config.js`; necesita un servicio que las reciba)
 - [ ] Entrenar un modelo YOLO y compararlo con OpenCV: basta otro worker con el mismo contrato
 
