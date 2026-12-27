@@ -24,12 +24,13 @@ function reiniciar(motivo) {
   pendientes.clear();
 }
 
-export function detectar(imageData) {
+// opciones: { moneda, referencia, catalogo }
+export function detectar(imageData, opciones) {
   prepararDetector();
   const id = ++siguiente;
   const pixeles = imageData.data.buffer;
   return new Promise((bien, mal) => {
     pendientes.set(id, { bien, mal });
-    worker.postMessage({ id, pixeles, ancho: imageData.width, alto: imageData.height }, [pixeles]);
+    worker.postMessage({ id, pixeles, ancho: imageData.width, alto: imageData.height, opciones }, [pixeles]);
   });
 }

@@ -67,7 +67,7 @@ p { margin: 0; }
 :focus-visible { outline: 3px solid var(--claro); outline-offset: 3px; }
 
 /* Inicio: la bandeja con las ocho monedas a su tamaño relativo real */
-.monedas { flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(5.75rem, 1fr); gap: .5rem; }
+.monedas { flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(5rem, 1fr); gap: .5rem; }
 .moneda {
   display: grid;
   grid-template-columns: 5rem 1fr;
@@ -106,6 +106,14 @@ p { margin: 0; }
 .pie { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-top: 1rem; }
 .total span { display: block; color: var(--suave); font-size: .9375rem; }
 .total strong { font-size: 1.75rem; line-height: 1.1; font-weight: 750; font-stretch: 88%; }
+
+.referencia { display: flex; align-items: center; gap: .5rem; margin: 1rem 0 0; padding: 0; border: 0; }
+.referencia legend { float: left; flex: 1; padding: 0; color: var(--suave); font-size: .9375rem; line-height: 1.2; }
+.referencia label { position: relative; }
+.referencia input { position: absolute; inset: 0; opacity: 0; margin: 0; }
+.referencia span { display: grid; place-items: center; min-height: 2.75rem; padding: 0 .75rem; border: 2px solid var(--linea); border-radius: .625rem; font-weight: 650; white-space: nowrap; }
+.referencia input:checked + span { border-color: var(--claro); background: var(--claro); color: var(--hueco); }
+.referencia input:focus-visible + span { outline: 3px solid var(--claro); outline-offset: 3px; }
 
 /* Cámara y revisión */
 .barra { display: flex; align-items: center; justify-content: space-between; min-height: 2.75rem; }
@@ -146,6 +154,9 @@ p { margin: 0; }
 .cuenta strong { font-size: 2.25rem; line-height: 1; font-weight: 800; font-stretch: 85%; }
 .aviso { min-height: 1.5rem; padding-top: .375rem; color: var(--mal); font-weight: 650; }
 .aviso.bien { color: var(--bien); }
+.comprobado { padding-top: .25rem; color: var(--suave); font-size: .9375rem; }
+.comprobado:empty { display: none; }
+.comprobado.ojo { color: var(--oro); }
 .acciones { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .75rem; }
 
 /* Resumen */
@@ -174,6 +185,6 @@ tfoot th, tfoot td { border: 0; font-size: 1.5rem; font-weight: 800; }
 }
 .mensaje button { min-height: 2.75rem; padding: 0 .75rem; border: 0; background: none; color: inherit; font: inherit; font-weight: 750; text-decoration: underline; cursor: pointer; }
 
-@media (max-height: 700px) { .monedas { grid-auto-rows: minmax(5.25rem, 1fr); } h1 { margin: 0 0 .75rem; } }
+@media (max-height: 700px) { .monedas { grid-auto-rows: minmax(4.75rem, 1fr); } h1 { margin: 0 0 .75rem; } }
 @media (prefers-reduced-motion: reduce) { .recien { animation: none; } }
 #revision .acciones { grid-template-columns: 2fr 3fr; grid-auto-flow: row; }

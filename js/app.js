@@ -11,7 +11,6 @@ const zonas = (n) => plural(n, 'zona sin contar', 'zonas sin contar');
 const DEMO = new URLSearchParams(location.search).has('demo');
 
 const PISTAS = {
-  inicio: 'Encuadra la bandeja entera y deja el móvil quieto.',
   abriendo: 'Abriendo la cámara…',
   contando: 'Contando…',
   vacia: 'No veo monedas. Acércate un poco o da más luz.',
@@ -43,7 +42,7 @@ function pintarInicio(reciente) {
     const c = caja.de(m.id), b = document.createElement('button');
     b.type = 'button';
     b.className = 'moneda' + (m.id === reciente ? ' recien' : '');
-    b.style.cssText = `--mm:${m.mm};--metal:var(--${m.metal});--centro:var(--${m.centro || m.metal});--aro:${m.centro ? 0.024 : 0.008}`;
+    b.style.cssText = `--mm:${m.mm};--metal:var(--${m.aro || m.metal});--centro:var(--${m.centro || m.metal});--aro:${m.centro ? 0.024 : 0.008}`;
     b.setAttribute('aria-label', `Contar monedas de ${m.nombre}` + (c.n ? `. Llevas ${c.n}` : ''));
     b.innerHTML = `<span class="disco">${m.cifra}</span><span class="apunte">${c.n
       ? `<strong>${c.n.toLocaleString('es-ES')}</strong><span>${euros(c.n * m.centimos)}</span>`
@@ -95,7 +94,16 @@ function sinCamara(clave) {
   $('sin-camara').hidden = false;
 }
 
-const pista = (clave) => { $('pista').textContent = PISTAS[clave]; };
+const nombre = (id) => MONEDAS.find((m) => m.id === id).nombre;
+const sinPunto = (t) => t.replace(/\.$/, '');
+// La referencia solo se usa si no se están contando justo las de ese tipo.
+const refActiva = () => (caja.referencia() !== moneda.id ? caja.referencia() : null);
+function pista(clave) {
+  $('pista').textContent = clave !== 'inicio' ? PISTAS[clave]
+    : refActiva() ? `Pon también una de ${nombre(refActiva())} como referencia. Encuadra todo y deja el móvil quieto.`
+      : caja.referencia() ? `Se cuentan todas las de ${moneda.nombre}, sin apartar ninguna. Encuadra todo y deja el móvil quieto.`
+        : 'Encuadra la bandeja entera y deja el móvil quieto.';
+}
 const progreso = (p) => $('disparar').style.setProperty('--quieto', p);
 
 async function contar(origen) {
@@ -110,7 +118,7 @@ async function contar(origen) {
   lienzo.hidden = false; // la imagen se queda fija mientras cuenta
   pista('contando');
   let r;
-  try { r = await detectar(imagen); } catch (e) { console.error(e); r = { error: 'fallo' }; }
+  try { r = await detectar(imagen, { moneda: moneda.id, referencia: caja.referencia(), catalogo: MONEDAS }); } catch (e) { console.error(e); r = { error: 'fallo' }; }
   if (mio !== turno) return;
   ocupado = false;
   if (!r.error) return revisar(r);
@@ -133,13 +141,34 @@ function revisar(r) {
   pintarMarcas(r);
   $('cuantas').textContent = plural(n, 'moneda', 'monedas');
   $('importe').textContent = euros(n * moneda.centimos);
-  $('aviso').textContent = d ? zonas(d) : 'Todo contado';
+  $('aviso').textContent = d ? explicar(r) : 'Todo contado';
   $('aviso').classList.toggle('bien', !d);
+  const falta = refActiva() && !r.referencia;
+  $('comprobado').textContent = r.comprobado && !falta
+    ? (r.referencia ? `Tamaño comprobado con la de ${sinPunto(nombre(refActiva()))}. Esa no se cuenta.` : '')
+    : falta ? `No veo la de ${nombre(refActiva())} de referencia. ${r.comprobado ? '' : 'Tamaño sin comprobar.'}`
+      : 'Sin referencia: el tamaño no está comprobado.';
+  $('comprobado').classList.toggle('ojo', !!falta || !r.comprobado);
   $('contabilizar').textContent = d ? 'Contabilizar igual' : 'Contabilizar';
   $('contabilizar').hidden = !n;
   $('marcas').setAttribute('aria-label', `${plural(n, 'moneda marcada', 'monedas marcadas')} en verde. En rojo, ${zonas(d)}.`);
   $('lupa').classList.remove('cerca');
   mostrar('revision');
+}
+
+// "No contadas: 3 de 50 cént. y 2 encimadas o poco claras."
+function explicar(r) {
+  const grupos = new Map();
+  const mas = (t) => grupos.set(t, (grupos.get(t) || 0) + 1);
+  for (const m of r.motivos) {
+    if (m.motivo === 'forma') mas('forma');
+    else mas(m.parece && m.parece !== moneda.id ? `de ${nombre(m.parece).replace(' ', '\u00a0')}` : m.motivo === 'color' ? 'de otro color' : 'de otro tamaño');
+  }
+  const partes = [...grupos].sort((a, b) => b[1] - a[1])
+    .map(([t, n]) => `${n}\u00a0${t === 'forma' ? (n === 1 ? 'encimada o poco clara' : 'encimadas o poco claras') : t}`);
+  const lista = partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes.at(-1)}` : partes[0];
+  const intrusas = r.motivos.filter((m) => m.motivo !== 'forma').length;
+  return `No contadas: ${sinPunto(lista)}.` + (intrusas > r.monedas.length ? ` ¿Seguro que son de ${moneda.nombre}?` : '');
 }
 
 function pintarMarcas(r) {
@@ -159,6 +188,23 @@ function pintarMarcas(r) {
     x.beginPath();
     d.puntos.forEach(([px, py]) => x.lineTo(px, py));
     x.closePath(); x.fill(); x.stroke();
+  }
+  if (r.referencia) {
+    const { x: rx, y: ry, r: rr } = r.referencia;
+    x.lineWidth = g * 1.7;
+    x.strokeStyle = '#62b6ff';
+    x.beginPath(); x.arc(rx, ry, rr, 0, 7); x.stroke();
+  }
+  // Sobre cada moneda equivocada, cuál parece.
+  x.font = `800 ${g * 8}px Archivo, sans-serif`;
+  x.textAlign = 'center';
+  x.textBaseline = 'middle';
+  x.lineWidth = g * 1.6;
+  x.strokeStyle = '#181c20';
+  x.fillStyle = '#fff';
+  for (const m of r.motivos) if (m.parece && m.parece !== moneda.id) {
+    const t = m.parece.replace('e', ' €');
+    x.strokeText(t, m.x, m.y); x.fillText(t, m.x, m.y);
   }
 }
 
@@ -228,6 +274,11 @@ $('archivo').onchange = (e) => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (!ocupado) cerrarCamara(video); }
   else if (!$('camara').hidden && !ocupado && !DEMO && $('sin-camara').hidden) irACamara(moneda);
+});
+
+document.querySelectorAll('input[name=ref]').forEach((i) => {
+  i.checked = i.value === (caja.referencia() || '');
+  i.onchange = () => caja.ponerReferencia(i.value || null);
 });
 
 pintarInicio();

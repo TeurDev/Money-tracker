@@ -18,7 +18,7 @@ onmessage = async ({ data }) => {
   try {
     await listo;
     const pixeles = new Uint8ClampedArray(data.pixeles);
-    const resultado = self.detectar(self.cv, { data: pixeles, width: data.ancho, height: data.alto });
+    const resultado = self.detectar(self.cv, { data: pixeles, width: data.ancho, height: data.alto }, data.opciones);
     postMessage({ tipo: 'resultado', id: data.id, resultado });
   } catch (e) {
     postMessage({ tipo: 'resultado', id: data.id, error: String(e) });

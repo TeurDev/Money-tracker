@@ -17,6 +17,12 @@
 <main id="inicio" class="pantalla">
   <h1>¿Qué moneda vas a contar?</h1>
   <div id="monedas" class="monedas"></div>
+  <fieldset class="referencia">
+    <legend>Moneda de referencia en la bandeja</legend>
+    <label><input type="radio" name="ref" value="2e"><span>2 €</span></label>
+    <label><input type="radio" name="ref" value="1e"><span>1 €</span></label>
+    <label><input type="radio" name="ref" value=""><span>Sin ella</span></label>
+  </fieldset>
   <footer class="pie">
     <div class="total"><span>Total</span><strong id="total">0,00 €</strong></div>
     <button id="ver-resumen" class="boton principal" type="button">Ver resumen</button>
@@ -52,6 +58,7 @@
   <div class="resultado" aria-live="polite">
     <p class="cuenta"><strong id="cuantas"></strong><span id="importe"></span></p>
     <p id="aviso" class="aviso"></p>
+    <p id="comprobado" class="comprobado"></p>
   </div>
   <div class="acciones">
     <button id="repetir" class="boton" type="button">Repetir</button>

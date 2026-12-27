@@ -11,12 +11,14 @@ Nació de un problema real: contar la caja al final del turno cuando la máquina
 ## Cómo se usa
 
 1. Extiende en la bandeja negra **un solo tipo de moneda**, sin montones.
-2. Toca esa moneda en la pantalla.
-3. Encuadra la bandeja entera, desde arriba, y deja el móvil quieto. Se captura sola; también puedes pulsar el botón.
-4. Revisa las marcas. Toca la imagen para verla de cerca.
+2. Añade a un lado **una moneda de 2 € como referencia** (o de 1 €, según lo que elijas en la pantalla de inicio). No se cuenta.
+3. Toca en la pantalla la moneda que vas a contar.
+4. Encuadra la bandeja entera, desde arriba, y deja el móvil quieto. Se captura sola; también puedes pulsar el botón.
+5. Revisa las marcas. Toca la imagen para verla de cerca.
    - **Círculo verde:** moneda contada.
-   - **Borde rojo:** zona dudosa (monedas encimadas, de otro tamaño, cortadas...). **No se cuenta.**
-5. **Repetir** si quieres separar las rojas, o **Contabilizar igual** para quedarte solo con las verdes.
+   - **Borde rojo:** no es la moneda elegida, o está encimada o poco clara. **No se cuenta**, y se explica por qué.
+   - **Círculo azul:** la moneda de referencia.
+6. **Repetir** si quieres separar las rojas, o **Contabilizar igual** para quedarte solo con las verdes.
 
 Si vuelves a contar la misma moneda, se suma a lo que llevabas. En **Ver resumen** está todo para anotarlo.
 
@@ -26,7 +28,13 @@ Para probarlo sin monedas, añade `?demo` al final de la dirección.
 
 - Fondo oscuro, liso y mate (la bandeja negra), con luz repartida y sin flash.
 - Si una moneda tapa a otra por completo, no hay forma de verla.
-- Si todas las monedas son del tipo equivocado, el número será correcto, pero el importe no: comprueba la moneda que has elegido.
+- Mejor sobre fondo oscuro: en una superficie clara, las sombras confunden el tamaño.
+
+### Por qué una moneda de referencia
+
+Una moneda de 2 céntimos de cerca se ve igual que una de 5 de lejos. La de referencia se reconoce por sus dos metales y, como mide siempre lo mismo, dice cuántos píxeles son un milímetro. Con color y tamaño se distinguen las ocho.
+
+Se puede quitar. En ese caso la web sigue separando cobre, dorado, 1 € y 2 €, pero no puede asegurar, por ejemplo, que sean de 5 y no de 2, y lo avisa. Al contar las de 1 € o 2 € no hace falta.
 
 ## Privacidad
 
@@ -38,9 +46,10 @@ HTML, CSS y JavaScript, sin servidor, sin compilar y sin dependencias que instal
 
 1. Reduce la imagen a varios tamaños. Eso borra la textura del fondo y conserva los contornos.
 2. Busca discos: cada borde vota por los centros posibles, y los más votados se comprueban mirando en 48 direcciones.
-3. El tamaño que más se repite es el de las monedas de la bandeja.
-4. Repasa la imagen con más detalle, solo a ese tamaño, y descarta lo que no destaca como las demás (un nudo de la madera, por ejemplo).
-5. Marca en rojo los discos de otro tamaño, los contornos a medias y las monedas que asoman por debajo de otra.
+3. Mira el metal de cada disco: cobre (1, 2 y 5 cént.), dorado (10, 20 y 50 cént.) o dos metales (1 y 2 €).
+4. Mide cada uno con la moneda de referencia como regla. Si hay muchas, descuenta también la inclinación del móvil.
+5. En verde, solo lo que coincide en metal y tamaño con la moneda elegida.
+6. En rojo, el resto, además de contornos a medias, montones y monedas que asoman por debajo de otra. Lo que no destaca como una moneda (un nudo de la madera) se descarta.
 
 La regla es: **ante la duda, rojo**.
 

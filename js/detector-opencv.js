@@ -3,16 +3,23 @@
  *
  * Contrato (cualquier otro detector, p. ej. YOLO, solo tiene que cumplir esto):
  *
- *   detectar(cv, { data, width, height })  ->  {
+ *   detectar(cv, { data, width, height }, { moneda, referencia, catalogo })  ->  {
  *     ancho, alto,
- *     monedas: [{ x, y, r }],                 // seguras: se cuentan (verde)
- *     dudas:   [{ motivo, puntos: [[x, y]] }] // no se cuentan (rojo)
- *     error:   null | 'vacia'
+ *     monedas:    [{ x, y, r }],                 // seguras: se cuentan (verde)
+ *     dudas:      [{ puntos: [[x, y]] }],        // no se cuentan (rojo)
+ *     motivos:    [{ motivo, parece, x, y }],    // por qué, uno por moneda
+ *     referencia: { x, y, r } | null,            // no se cuenta (azul)
+ *     comprobado: true | false,                  // ¿se ha podido verificar el tipo?
+ *     error:      null | 'vacia'
  *   }
+ *   motivo: 'color' | 'tamano' | 'forma'.  parece: id de la moneda, o null.
  *
- * No se fía del brillo ni del color del fondo, que cambian con la luz y la
- * textura. Busca formas redondas: un punto es el centro de una moneda si, mirando
- * en todas direcciones, hay un borde a la misma distancia. Ante la duda, rojo.
+ * Cómo decide:
+ *   1. Busca formas redondas: un punto es el centro de una moneda si, mirando en
+ *      todas direcciones, hay un borde a la misma distancia.
+ *   2. Mira el color: cobre, dorado, o dos metales (1 y 2 euros).
+ *   3. Mide. La moneda de referencia dice cuántos píxeles son un milímetro.
+ *   4. Solo es verde lo que coincide con la moneda elegida. Ante la duda, rojo.
  */
 (function (global) {
   'use strict';
@@ -25,7 +32,11 @@
     bordeDuda: 0.45,         // con menos que eso, ni siquiera es una duda
     contrasteMinimo: 7,      // diferencia mínima entre moneda y alrededores (0-255)
     separacion: 1.5,         // distancia mínima entre centros, en radios
-    toleranciaTamano: 0.08,  // diferencia de tamaño máxima respecto a sus vecinas
+    toleranciaTamano: 0.075, // diferencia de tamaño máxima respecto a lo esperado
+    dorada: 1.17,            // rojo/verde: por debajo es dorada y por encima de
+    cobriza: 1.24,           //   este otro es cobre; en medio, no se sabe
+    plateado: 1.45,          // rojo/azul máximo de la parte plateada de 1 y 2 €
+    dosMetales: 0.05,        // diferencia mínima de tono entre centro y aro
     ruido: 1.5,              // cuánto debe superar un borde a la textura del fondo
   };
 
@@ -35,13 +46,16 @@
   const PASO = 1.25; // entre un tamaño buscado y el siguiente
   const Q = 13;      // radio, en píxeles, al que se reduce cada tamaño para buscarlo
 
-  function detectar(cv, imagen, ajustes) {
+  function detectar(cv, imagen, opciones) {
+    const { moneda, referencia = null, catalogo, ajustes } = opciones;
     const A = Object.assign({}, AJUSTES, ajustes);
+    const elegida = catalogo.find((m) => m.id === moneda);
+    const bimetal = (id) => id === '1e' || id === '2e';
     const W = imagen.width, H = imagen.height, LARGO = Math.max(W, H);
     const basura = [];
     const g = (m) => (basura.push(m), m); // OpenCV no libera memoria solo
     const salida = (extra) => Object.assign(
-      { ancho: W, alto: H, monedas: [], dudas: [], error: null }, extra);
+      { ancho: W, alto: H, monedas: [], dudas: [], motivos: [], referencia: null, comprobado: false, error: null }, extra);
     const niveles = new Map();
     const R0 = A.radioMinimo * LARGO;
 
@@ -53,82 +67,117 @@
       let discos = [];
       for (let k = 0; R0 * PASO ** k <= A.radioMaximo * LARGO; k++) {
         const n = nivel(k);
-        for (const c of buscar(n, Q, 0.88, 1.13, 160, 0.76)) {
+        for (const c of buscar(n, Q, 0.88, 1.13, 240, 0.76)) {
           const m = medir({ x: c.x / n.e, y: c.y / n.e, r: c.r / n.e }, k - 3, 0.8, 1.22);
           if (m && m.borde >= 0.8) discos.push(m);
         }
       }
       discos = quitarInteriores(discos);
 
-      // 2. El tamaño que más se repite es el de las monedas de la bandeja.
-      const R = tamanoComun(discos);
-      if (!R) return salida({ error: 'vacia' });
+      // 2. De qué metal es cada disco y qué tamaño debe tener la moneda elegida.
+      const tono = mitadDeTamano(foto);
+      const fuertes = discosFuertes(discos);
+      fuertes.forEach((d) => { ponerMetal(d, fuertes); });
+      aclarar(fuertes);
+      if (!fuertes.length) return salida({ error: 'vacia' });
+
+      const compatibles = (d) => catalogo.filter((m) => d.metal === m.metal
+        || (d.metal === 'dudoso' && !bimetal(m.id)));
+      function ponerMetal(d, ds) { Object.assign(d, metal(tono, d, ds)); }
+      const vale = (d) => d.metal === elegida.metal;
+      // Si se cuentan justo las del tipo de referencia, no se aparta ninguna.
+      const ref = referencia && referencia !== moneda
+        ? fuertes.filter((d) => d.metal === referencia).sort((a, b) => b.fuerza - a.fuerza)[0] : null;
+      const escala = ref ? (ref.r * 2) / catalogo.find((m) => m.id === referencia).mm : 0; // píxeles por mm
+      const parecida = (d) => {
+        if (bimetal(d.metal)) return d.metal;
+        if (!escala || d.metal === 'dudoso') return null;
+        const mm = (d.r * 2) / escala;
+        const m = compatibles(d).reduce((x, y) => (Math.abs(y.mm - mm) < Math.abs(x.mm - mm) ? y : x));
+        return Math.abs(m.mm / mm - 1) < 0.08 ? m.id : null;
+      };
+      const R = escala ? (elegida.mm * escala) / 2 : tamanoSupuesto(fuertes.filter(vale), fuertes, compatibles, elegida);
+      // Ninguna es del metal elegido: nada que contar, pero sí que explicar.
+      const Rv = R || tamanoComun(fuertes);
 
       // 3. Volver a mirar con más detalle, solo a ese tamaño.
-      const kFino = Math.round(Math.log(R / R0) / Math.log(PASO)) - 3;
+      const kFino = Math.round(Math.log(Rv / R0) / Math.log(PASO)) - 3;
       const nf = nivel(kFino);
-      let todos = buscar(nf, R * nf.e, 0.89, 1.11, 900, A.bordeDuda * 0.9)
+      let todos = buscar(nf, Rv * nf.e, 0.89, 1.11, 900, A.bordeDuda * 0.9)
         .map((c) => medir({ x: c.x / nf.e, y: c.y / nf.e, r: c.r / nf.e }, kFino, 0.84, 1.16, true))
         .filter(Boolean);
-      const px = pequena(foto, R);
+      const px = pequena(foto, Rv);
       todos.sort((a, b) => b.borde * b.fuerza - a.borde * a.fuerza);
 
-      let monedas = [];
+      // "vistas": todo disco claro, sea o no de la moneda elegida.
+      const vistas = ref ? [ref] : [];
+      const encaja = (c) => vistas.every((o) => dist(o, c) >= A.separacion * Math.min(o.r, c.r)
+        && dist(o, c) >= 0.72 * (o.r + c.r));
       for (const c of todos) {
-        if (c.borde < A.bordeSeguro || cortada(c)) continue;
-        if (monedas.every((o) => dist(o, c) >= A.separacion * R)) monedas.push(c);
+        if (c.borde < A.bordeSeguro || cortada(c) || Math.abs(c.r / Rv - 1) > 0.13) continue;
+        if (encaja(c)) vistas.push(c);
       }
+      for (const c of fuertes) if (!cortada(c) && encaja(c)) vistas.push(c);
+
       // Un nudo de la madera puede ser redondo, pero no destaca como una moneda.
-      const claras = monedas.filter((c) => c.borde >= 0.9);
+      const claras = vistas.filter((c) => c.borde >= 0.9);
       const mitad = (l) => l.sort((a, b) => a - b)[l.length >> 1] || 0;
       const fuerzaNormal = mitad(claras.map((c) => c.fuerza));
-      const contrasteNormal = mitad(claras.map((c) => contraste(px, c, monedas)).filter((v) => v < 255));
+      const contrasteNormal = mitad(claras.map((c) => contraste(px, c, vistas)).filter((v) => v < 255));
       const marcada = (c, parte) => c.fuerza >= parte * fuerzaNormal;
-      const candidatas = monedas;
-      monedas = monedas.filter((c) => marcada(c, 0.33)
-        && contraste(px, c, candidatas) >= Math.max(A.contrasteMinimo, 0.25 * contrasteNormal));
-      const raras = tamanoRaro(monedas, R);
-      monedas = monedas.filter((m) => !raras.includes(m));
+      const reales = vistas.filter((c) => c === ref || (marcada(c, 0.33)
+        && contraste(px, c, vistas) >= Math.max(A.contrasteMinimo, 0.25 * contrasteNormal)));
 
-      // 4. Dudas: discos de otro tamaño, contornos a medias y bultos sin explicar.
-      const dudas = raras.map((c) => ({ ...c, motivo: 'tamano' }));
-      const fondo = quitarFondo(px, monedas), muestras = colores(px, monedas);
-      const libre = (c, min, motivo) => {
-        const u = restante(px, fondo, c, monedas);
+      // 4. Cada disco claro: ¿es la moneda elegida?
+      reales.forEach((d) => { if (!d.metal) ponerMetal(d, reales); });
+      aclarar(reales);
+      const dudas = [];
+      const rechazar = (c, motivo) => dudas.push({ ...c, motivo, parece: parecida(c) });
+      const delColor = [];
+      for (const c of reales) {
+        if (c === ref) continue;
+        if (vale(c)) delColor.push(c); else rechazar(c, 'color');
+      }
+      let monedas = [];
+      if (bimetal(moneda)) monedas = delColor; // el color ya las identifica
+      else {
+        const cuadran = porTamano(delColor, Rv, ref, escala);
+        for (const c of delColor) if (cuadran.has(c)) monedas.push(c); else rechazar(c, 'tamano');
+      }
+
+      // 5. Dudas: contornos a medias, bultos sin explicar y montones.
+      const fondo = quitarFondo(px, reales), muestras = colores(px, reales);
+      const libre = (c, min, tipo) => {
+        const u = restante(px, fondo, c, reales);
         return u.parte >= min && u.distinta >= 0.6
-          && parecido(px, muestras, c, monedas, motivo) >= 0.6;
+          && parecido(px, muestras, c, reales, tipo) >= 0.6;
       };
-      for (const c of discos) {
-        const t = c.r / R;
-        if (t > 0.55 && t < 1.7 && Math.abs(t - 1) > A.toleranciaTamano && c.borde > 0.85 && marcada(c, 0.3)
-          && monedas.every((m) => dist(m, c) > 0.75 * (m.r + c.r))
-          && dudas.every((m) => dist(m, c) > 0.6 * R) && !cortada(c) && libre(c, 0.7, 'tamano')
-          && cierre(px, c, monedas) > 0.85) {
-          dudas.push({ ...c, motivo: 'tamano' });
+      const nueva = (c, d) => reales.every((m) => dist(m, c) >= 0.3 * m.r) && dudas.every((m) => dist(m, c) > d * Rv);
+      for (const c of todos) {
+        if (c.borde < A.bordeDuda || !marcada(c, 0.2) || !nueva(c, 0.6)) continue;
+        if (libre(c, 0.2, 'forma') && cierre(px, c, reales) >= 0.8) dudas.push({ ...c, motivo: 'forma', parece: null });
+      }
+      for (const b of bultos(px, fondo, reales, Rv)) {
+        if (nueva(b, 1.2) && libre(b, 0.5, 'tamano') && cierre(px, b, reales) >= 0.8) {
+          dudas.push({ ...b, motivo: 'forma', parece: null });
         }
       }
-      for (const c of todos) {
-        if (c.borde < A.bordeDuda || !marcada(c, 0.2)) continue;
-        if (monedas.some((m) => dist(m, c) < 0.3 * R) || dudas.some((d) => dist(d, c) < 0.6 * R)) continue;
-        if (libre(c, 0.2, 'forma') && cierre(px, c, monedas) >= 0.8) dudas.push({ ...c, motivo: 'forma' });
-      }
-      for (const b of bultos(px, fondo, monedas, R)) {
-        if (dudas.every((d) => dist(d, b) > 1.2 * R) && libre(b, 0.5, 'tamano')
-          && cierre(px, b, monedas) >= 0.8) dudas.push({ ...b, motivo: 'forma' });
-      }
-
       // Una moneda encimada con una duda no es segura: todo el montón en rojo.
       const firmes = [];
       for (const m of monedas) {
-        if (asoma(px, muestras, m, monedas)
-          || dudas.some((d) => !d.arrastrada && d.motivo === 'forma' && dist(d, m) < 1.5 * R)) {
-          dudas.push({ ...m, motivo: 'forma', arrastrada: true });
+        if (asoma(px, muestras, m, reales)
+          || dudas.some((d) => !d.arrastrada && d.motivo === 'forma' && dist(d, m) < 0.75 * (d.r + m.r))) {
+          dudas.push({ ...m, motivo: 'forma', parece: null, arrastrada: true });
         } else firmes.push(m);
       }
 
+      const punto = (c) => ({ x: c.x, y: c.y, r: c.r });
       return salida({
-        monedas: firmes.map((m) => ({ x: m.x, y: m.y, r: m.r })),
-        dudas: contornos(dudas, R),
+        monedas: firmes.map(punto),
+        dudas: contornos(dudas, Rv),
+        motivos: dudas.map((d) => ({ motivo: d.motivo, parece: d.parece, x: d.x, y: d.y })),
+        referencia: ref ? punto(ref) : null,
+        comprobado: bimetal(moneda) || !!ref,
         error: firmes.length || dudas.length ? null : 'vacia',
       });
     } finally {
@@ -151,6 +200,7 @@
       cv.Sobel(p, sy, cv.CV_16S, 0, 1, 3);
       const X = sx.data16S, Y = sy.data16S;
       const gx = new Float32Array(n), gy = new Float32Array(n), mod = new Float32Array(n);
+      const luz = new Uint8Array(n), pd = p.data;
       const hist = new Uint32Array(1024);
       for (let i = 0, j = 0; i < n; i++, j += 4) {
         // El canal de color con el borde más marcado.
@@ -159,13 +209,14 @@
           const v = X[q] * X[q] + Y[q] * Y[q];
           if (v > m) { m = v; c = q; }
         }
+        luz[i] = Math.max(pd[j], pd[j + 1], pd[j + 2]);
         gx[i] = X[c] / 8; gy[i] = Y[c] / 8; mod[i] = Math.sqrt(m) / 8;
         hist[Math.min(1023, (mod[i] * 8) | 0)]++;
       }
       p.delete(); sx.delete(); sy.delete();
       let suma = 0, q = 0;
       while (suma < n / 2) suma += hist[q++];
-      const r = { e, w, h, gx, gy, mod, corte: Math.max(2, (A.ruido * q) / 8) };
+      const r = { e, w, h, gx, gy, mod, luz, corte: Math.max(2, (A.ruido * q) / 8) };
       niveles.set(clave, r);
       return r;
     }
@@ -249,6 +300,7 @@
             const p = hay * 20 + f;
             if (!mejor || p > mejor.p) mejor = { p, borde: hay, fuerza: f, x: x + i * paso, y: y + j * paso, r: q };
           }
+          if (!v && conSombra(n, mejor)) mejor.p *= 0.6;
           anillos.push(mejor);
         }
         const tope = Math.max(...anillos.map((a) => a.p));
@@ -264,6 +316,22 @@
         x = m.x; y = m.y; r = m.r;
       }
       return { x: x / e, y: y / e, r: r / e, borde: m.borde, fuerza: m.fuerza };
+    }
+
+    // Un círculo demasiado grande incluye sombra o bandeja: por dentro de su borde
+    // hay una franja mucho más oscura que la moneda.
+    function conSombra(n, c) {
+      const lee = (k, f) => {
+        const X = Math.round(c.x + COS[k] * c.r * f), Y = Math.round(c.y + SEN[k] * c.r * f);
+        return X < 0 || Y < 0 || X >= n.w || Y >= n.h ? 0 : n.luz[Y * n.w + X];
+      };
+      const dentro = [];
+      for (let k = 0; k < N_ANG; k += 2) dentro.push(lee(k, 0.45), lee(k, 0.7));
+      dentro.sort((a, b) => a - b);
+      const normal = dentro[dentro.length >> 1];
+      let oscuros = 0;
+      for (let k = 0; k < N_ANG; k++) if (lee(k, 0.93) < 0.62 * normal) oscuros++;
+      return oscuros / N_ANG > 0.14;
     }
 
     // --- Elegir ------------------------------------------------------------
@@ -285,6 +353,58 @@
       return ok;
     }
 
+    // Discos de borde completo y bien marcado: monedas casi seguras.
+    function discosFuertes(ds) {
+      const l = ds.filter((d) => d.borde >= 0.9 && !cortada(d));
+      if (!l.length) return [];
+      // Referencia de "bien marcado": los discos que más imagen ocupan.
+      const R = tamanoComun(l), f = l.filter((d) => Math.abs(d.r / R - 1) < 0.08).map((d) => d.fuerza).sort((a, b) => a - b);
+      return l.filter((d) => d.fuerza >= 0.35 * f[f.length >> 1] && d.r > 0.55 * R && d.r < 1.75 * R);
+    }
+
+    // Sin referencia, el tamaño real no se puede saber. Se busca la explicación en
+    // la que encajan más monedas y, a igualdad, más de la elegida.
+    function tamanoSupuesto(propias, todas, compatibles, elegida) {
+      let mejor = 0, R = 0;
+      for (const a of propias) {
+        const esc = (a.r * 2) / elegida.mm;
+        let puntos = 0;
+        for (const d of todas) {
+          const err = Math.min(...compatibles(d).map((m) => Math.abs((d.r * 2) / esc / m.mm - 1)));
+          puntos += Math.exp(-((err / 0.035) ** 2));
+          if (propias.includes(d)) puntos += 0.6 * Math.exp(-(((d.r / a.r - 1) / 0.035) ** 2));
+        }
+        if (puntos > mejor) { mejor = puntos; R = a.r; }
+      }
+      const cerca = propias.filter((d) => Math.abs(d.r / R - 1) < 0.05).map((d) => d.r).sort((a, b) => a - b);
+      return cerca.length ? cerca[cerca.length >> 1] : 0;
+    }
+
+    // De las del color correcto, cuáles tienen el tamaño de la elegida.
+    function porTamano(ds, R, ref, escala) {
+      const ok = new Set();
+      // Entre 20 y 50 cént. solo hay un 8 % de diferencia: el margen se adapta.
+      const salto = Math.min(...catalogo.filter((m) => m !== elegida && m.metal === elegida.metal)
+        .map((m) => Math.abs(m.mm / elegida.mm - 1)));
+      const margen = Math.min(A.toleranciaTamano, 0.58 * salto);
+      const esElegida = (r) => {
+        const mm = escala ? (r * 2) / escala : (elegida.mm * r) / R;
+        const hermanas = catalogo.filter((m) => m.metal === elegida.metal);
+        const m = hermanas.reduce((x, y) => (Math.abs(y.mm - mm) < Math.abs(x.mm - mm) ? y : x));
+        return m === elegida && Math.abs(mm / elegida.mm - 1) < (escala ? A.toleranciaTamano : Math.max(margen, 0.06));
+      };
+      if (ds.length >= 12) {
+        // Con muchas, la inclinación del móvil se puede calcular y descontar.
+        const { espera, base } = plano(ds);
+        if (base >= 0.6 * ds.length && esElegida(ref ? espera(ref) : R)) {
+          for (const d of ds) if (Math.abs(d.r / espera(d) - 1) <= margen) ok.add(d);
+          return ok;
+        }
+      }
+      for (const d of ds) if (esElegida(d.r)) ok.add(d);
+      return ok;
+    }
+
     function tamanoComun(ds) {
       let mejor = 0, R = 0;
       for (const a of ds) {
@@ -300,19 +420,17 @@
 
     // Con el móvil algo inclinado, el tamaño cambia poco a poco a lo largo de la
     // bandeja: se ajusta un plano y solo se señalan las que se salen de él.
-    function tamanoRaro(ms, R) {
-      if (ms.length < 4) return ms.filter((m) => Math.abs(m.r / R - 1) > A.toleranciaTamano);
-      const mediana = ms.map((m) => m.r).sort((a, b) => a - b)[ms.length >> 1];
-      let pl = [mediana, 0, 0];
+    function plano(ms) {
+      let pl = [tamanoComun(ms), 0, 0], base = 0;
       const espera = (m) => pl[0] + (pl[1] * (m.x - W / 2)) / W + (pl[2] * (m.y - H / 2)) / H;
-      if (ms.length >= 12) for (let v = 0; v < 4; v++) {
-        const tol = [0.13, 0.08, 0.06, 0.05][v];
+      for (const tol of [0.13, 0.08, 0.06, 0.05]) {
         const us = ms.filter((m) => Math.abs(m.r / espera(m) - 1) < tol);
+        base = us.length;
         if (us.length < 10) break;
         const n = resolver(us.map((m) => [1, (m.x - W / 2) / W, (m.y - H / 2) / H, m.r]), us.length * 0.02);
         if (n) pl = n;
       }
-      return ms.filter((m) => Math.abs(m.r / espera(m) - 1) > A.toleranciaTamano);
+      return { espera, base };
     }
 
     function resolver(filas, lambda) { // mínimos cuadrados 3x3
@@ -326,6 +444,71 @@
         }
       }
       return [0, 1, 2].map((i) => a[i][3] / a[i][i]);
+    }
+
+    // --- Metal ---------------------------------------------------------------
+
+    function mitadDeTamano(foto) {
+      const p = g(new cv.Mat());
+      cv.resize(foto, p, new cv.Size(W >> 1, H >> 1), 0, 0, cv.INTER_AREA);
+      cv.GaussianBlur(p, p, new cv.Size(3, 3), 0);
+      return { e: 0.5, w: p.cols, h: p.rows, d: new Uint8Array(p.data) };
+    }
+
+    // Color mediano sobre varias circunferencias, y uno por cada dirección.
+    function anillo(im, c, radios, valido) {
+      const porAngulo = [];
+      for (let k = 0; k < N_ANG; k++) {
+        const s = [0, 0, 0];
+        let n = 0;
+        for (const f of radios) {
+          const x = c.x + COS[k] * c.r * f, y = c.y + SEN[k] * c.r * f;
+          if (valido && !valido(x, y)) continue;
+          const a = color(im, x * im.e, y * im.e);
+          if (a) { a.forEach((v, q) => { s[q] += v; }); n++; }
+        }
+        if (n) porAngulo.push(s.map((v) => v / n + 2));
+      }
+      const mediana = [0, 1, 2].map((q) => porAngulo.map((v) => v[q]).sort((a, b) => a - b)[porAngulo.length >> 1]);
+      return { porAngulo, mediana };
+    }
+
+    function metal(im, c, ds) {
+      const centro = anillo(im, c, [0.4, 0.5, 0.6]), aro = anillo(im, c, [0.8, 0.86, 0.9]);
+      if (centro.porAngulo.length < N_ANG || aro.porAngulo.length < N_ANG) return { metal: 'dudoso', tono: 0 };
+      const calido = (v) => v[0] / v[2]; // el plateado es casi 1; dorado y cobre, más
+      const difs = centro.porAngulo.map((v, k) => Math.log(calido(v) / calido(aro.porAngulo[k])));
+      const parte = difs.filter((v) => v > 0).length / N_ANG;
+      const dif = difs.sort((a, b) => a - b)[N_ANG >> 1];
+      const rosado = (v) => v[0] / v[1];
+      if (calido(aro.mediana) < A.plateado && dif > 2 * A.dosMetales && parte > 0.88) return { metal: '2e' };
+      if (calido(centro.mediana) < A.plateado && dif < -A.dosMetales && parte < 0.2
+        && rosado(centro.mediana) < A.cobriza) return { metal: '1e' };
+
+      // Una bandeja oscura y sin color delata si la luz tira a rojo o a verde.
+      const fuera = anillo(im, c, [1.25, 1.4], (x, y) => ds.every((d) => d === c || Math.hypot(d.x - x, d.y - y) > d.r * 1.12));
+      let luz = 1;
+      if (fuera.porAngulo.length > 8) {
+        const f = fuera.mediana, max = Math.max(...f);
+        if (max < 110 && max - Math.min(...f) < 0.25 * max) luz = Math.min(1.12, Math.max(0.92, rosado(f)));
+      }
+      const todo = anillo(im, c, [0.3, 0.5, 0.7, 0.85]).mediana;
+      const v = rosado(todo) / luz;
+      return { tono: v, metal: v < A.dorada ? 'oro' : v > A.cobriza ? 'cobre' : 'dudoso' };
+    }
+
+    // Una de tono intermedio (cobre muy gastado, por ejemplo) se compara con las
+    // demás de la imagen, que tienen la misma luz. Si no queda claro, dudosa.
+    function aclarar(ds) {
+      const lejos = (d, m, tipico) => Math.min(Math.abs(Math.log(d.tono / tipico)),
+        ...ds.filter((o) => o.metal === m && !o.aclarado).map((o) => Math.abs(Math.log(d.tono / o.tono))));
+      for (const d of ds) if (d.metal === 'dudoso' && d.tono) {
+        const oro = lejos(d, 'oro', 1.1), cobre = lejos(d, 'cobre', 1.32);
+        if (Math.min(oro, cobre) < 0.6 * Math.max(oro, cobre)) {
+          d.metal = oro < cobre ? 'oro' : 'cobre';
+          d.aclarado = true;
+        }
+      }
     }
 
     // --- Moneda frente a fondo ---------------------------------------------
