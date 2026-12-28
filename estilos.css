@@ -120,6 +120,8 @@ h1 { font-size: 1.75rem; line-height: 1.1; font-weight: 750; letter-spacing: -.0
 .pie > :first-child { flex: 1; }
 .importe { color: var(--suave); font-size: .875rem; }
 
+.envio { min-height: 2.75rem; margin: -.375rem 0 -.5rem; padding: 0; border: 0; background: none; color: var(--principal); font-size: .875rem; font-weight: 650; text-align: left; }
+
 /* Cámara y resultado: ocupan justo la pantalla y la imagen se queda el hueco que sobre */
 .entera { height: 100vh; height: 100dvh; min-height: 30rem; }
 .barra { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; }

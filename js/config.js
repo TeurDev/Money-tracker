@@ -19,9 +19,6 @@ export const CONFIG = {
 
   // Al encender la linterna, la cámara tarda en corregir la luz y el color.
   msLinterna: 1200,
-
-  // Envío de fotos para entrenar la IA. Apagado: con null no sale nada del móvil.
-  urlEnvio: null,
 };
 
 // mm = diámetro real. metal = lo que distingue el detector; las de 1 y 2 € son

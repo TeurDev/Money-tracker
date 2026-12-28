@@ -42,7 +42,7 @@ Si no ve la elegida, usa cualquier otra de 1 o 2 € que haya en la imagen. Se p
 
 ## Privacidad
 
-Todo se calcula en el móvil. Las imágenes no se guardan ni se envían. Las cantidades se guardan solo en ese navegador hasta pulsar "Terminar".
+Todo se calcula en el móvil. Las imágenes no se guardan ni se envían, salvo que en ese móvil se abra un enlace de envío y se acepte (ver abajo). Las cantidades se guardan solo en ese navegador hasta pulsar "Terminar".
 
 ## Cómo funciona
 
@@ -67,7 +67,8 @@ La regla es: **ante la duda, rojo**.
 | `js/worker-opencv.js`, `js/detector-opencv.js` | El detector actual |
 | `js/consenso.js` | Compara varios fotogramas y vota |
 | `js/caja.js` | Cantidades, packs y correcciones |
-| `js/envio.js` | Envío de fotos para entrenar la IA (apagado) |
+| `js/envio.js` | Envío de fotos para entrenar la IA (apagado si no se activa) |
+| `envio/drive.gs` | Programa de Google que las guarda en Drive |
 | `js/config.js` | Ajustes |
 | `sw.js` | Copia en el móvil, para abrir rápido y sin conexión |
 
@@ -79,11 +80,19 @@ Los colores están al principio de `estilos.css`. Las monedas por pack, en `js/c
 
 Los valores están al principio de `js/detector-opencv.js`, en `AJUSTES`. Si no se captura sola o se captura demasiado pronto, cambia `movimientoMaximo` y `msQuieto` en `js/config.js`.
 
+## Reunir fotos para la IA
+
+1. En [script.google.com](https://script.google.com), crea un proyecto y pega `envio/drive.gs`.
+2. **Implementar > Nueva implementación > Aplicación web**. Ejecutar como: tú. Acceso: cualquier usuario.
+3. Abre la dirección que te da. Sale un enlace: ábrelo en cada móvil que vaya a mandar fotos y acepta.
+
+Cada foto llega a la carpeta "Cuentamonedas fotos" de tu Drive con un `.json`: moneda, posición de cada una, cuántas vio la app y cuántas había de verdad. Sin conexión, esperan en el móvil. Ese enlace es privado: quien lo tenga puede mandarte fotos.
+
 ## Próximos pasos
 
 - [x] Ajustar con las primeras fotos reales (tela y madera)
 - [ ] Ajustar con la bandeja negra y muchas monedas
-- [ ] Reunir fotos con sus marcas (`urlEnvio` en `js/config.js`; necesita un servicio que las reciba)
+- [ ] Reunir fotos con sus marcas (ver "Reunir fotos para la IA")
 - [ ] Entrenar un modelo YOLO y compararlo con OpenCV: basta otro worker con el mismo contrato
 
 ## Ejecutar en el ordenador

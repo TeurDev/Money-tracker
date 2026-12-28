@@ -32,7 +32,10 @@
   </header>
   <div id="monedas" class="monedas"></div>
   <footer id="pie" class="pie">
-    <p id="importe" class="importe"></p>
+    <div>
+      <p id="importe" class="importe"></p>
+      <button id="ver-envio" class="envio" type="button" hidden></button>
+    </div>
     <button id="terminar" class="boton texto" type="button">Terminar</button>
   </footer>
   <footer id="pie-borrar" class="pie" hidden>
@@ -113,6 +116,15 @@
   <h2 id="hoja-titulo">Moneda de referencia</h2>
   <p>Se pone a un lado de la bandeja para medir las demás. No se cuenta.</p>
   <div id="referencias"></div>
+</dialog>
+
+<dialog id="envio" aria-labelledby="envio-titulo">
+  <h2 id="envio-titulo"></h2>
+  <p id="envio-texto"></p>
+  <div class="pareja">
+    <button id="envio-no" class="boton borde" type="button"></button>
+    <button id="envio-si" class="boton principal" type="button"></button>
+  </div>
 </dialog>
 
 <script type="module" src="js/app.js"></script>

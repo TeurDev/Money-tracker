@@ -3,7 +3,7 @@ import { prepararDetector, detectar } from './detector.js';
 import { abrirCamara, cerrarCamara, hayLinterna, linterna, vigilar, dejarDeVigilar, capturar } from './camara.js';
 import { discosDe, coinciden, votar } from './consenso.js';
 import * as caja from './caja.js';
-import { enviarMuestra } from './envio.js';
+import * as envio from './envio.js';
 
 const $ = (id) => document.getElementById(id);
 const euros = (c) => (c / 100).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
@@ -35,6 +35,7 @@ function mostrar(id) {
 }
 
 function irALista() {
+  enviarFoto();
   turno++;
   ocupado = false;
   cerrarCamara(video);
@@ -93,9 +94,12 @@ $('hoja').onclick = (e) => { if (e.target === $('hoja')) $('hoja').close(); }; /
 
 // --- Cámara ---------------------------------------------------------------
 
+const EJEMPLO = 'img/ejemplo.jpg';
+let propia = true; // la de ejemplo no se envía
 let modo = 'nueva'; // qué hacer con la próxima foto: 'nueva' cambia la anterior, 'sumar' la añade
 
 async function irACamara(m, exigirMovimiento = false) {
+  enviarFoto();
   moneda = m;
   modo = 'nueva';
   $('camara-moneda').textContent = m.nombre;
@@ -107,13 +111,14 @@ async function irACamara(m, exigirMovimiento = false) {
   pintarModo();
   mostrar('camara');
   lienzo.hidden = true;
+  propia = true;
   $('sin-camara').hidden = true;
   $('controles').hidden = false;
   $('disparar').disabled = true;
   progreso(0);
   const mio = ++turno;
   ocupado = false;
-  if (DEMO) return usarImagen('img/ejemplo.jpg');
+  if (DEMO) return usarImagen(EJEMPLO);
   pista('abriendo');
   try {
     await abrirCamara(video);
@@ -232,7 +237,7 @@ async function contar(origen, sola = false) {
 
 function usarImagen(url) {
   const img = new Image();
-  img.onload = () => contar(img);
+  img.onload = () => { propia = url !== EJEMPLO; contar(img); };
   img.onerror = () => sinCamara('fallo');
   img.src = url;
 }
@@ -258,19 +263,23 @@ function guardarFoto(r, discos) {
   const copia = document.createElement('canvas');
   copia.width = r.ancho; copia.height = r.alto;
   copia.getContext('2d').drawImage(lienzo, 0, 0);
-  const imagen = new Image();
   const foto = {
     imagen: copia, ancho: r.ancho, alto: r.alto, comprobado: r.comprobado, regla: r.regla, refPedida: refActiva(),
     referencia: discos.some((d) => d.estado === 'ref'),
     discos: discos.map((d) => ({ ...d, cuenta: d.estado === 'si' })).sort((a, b) => a.y - b.y),
   };
   // En JPEG ocupa mucha menos memoria que en un lienzo.
+  const imagen = new Image();
   imagen.onload = () => { foto.imagen = imagen; copia.width = copia.height = 0; };
-  imagen.src = copia.toDataURL('image/jpeg', 0.85);
+  imagen.src = copia.toDataURL('image/jpeg', 0.9);
+  if (propia) {
+    const f = new Date(), dos = (n) => String(n).padStart(2, '0');
+    foto.id = `${moneda.id}-${f.getFullYear()}${dos(f.getMonth() + 1)}${dos(f.getDate())}-${dos(f.getHours())}${dos(f.getMinutes())}${dos(f.getSeconds())}-${Math.random().toString(36).slice(2, 6).padEnd(4, '0')}`;
+    foto.vistas = foto.discos.filter((d) => d.cuenta).length;
+  }
   fotos.set(moneda.id, foto);
   const c = caja.de(moneda.id), n = foto.discos.filter((d) => d.cuenta).length;
   caja.poner(moneda.id, modo === 'sumar' ? { base: c.base + c.foto + c.mano, foto: n, mano: 0 } : { base: 0, foto: n, mano: 0 });
-  enviarMuestra(lienzo, foto, moneda.id);
   irAResultado(moneda);
 }
 
@@ -435,6 +444,62 @@ $('lupa').onclick = (e) => {
   if (v.classList.toggle('cerca')) v.scrollTo(px - v.clientWidth / 2, py - v.clientHeight / 2);
 };
 
+// --- Envío de fotos para la IA (solo si se ha activado en este móvil) ---------
+
+// Se manda al salir del resultado, ya corregido. Si luego se corrige otra vez, se
+// manda de nuevo solo el dato.
+function enviarFoto() {
+  if ($('revision').hidden || !envio.activo()) return;
+  const f = foto(), c = caja.de(moneda.id);
+  if (!f?.id) return;
+  const datos = {
+    moneda: moneda.id, referencia: f.refPedida, ancho: f.ancho, alto: f.alto, comprobado: f.comprobado,
+    contadasPorLaApp: f.vistas, reales: Math.max(0, c.foto + c.mano),
+    discos: f.discos.map((d) => ({ x: Math.round(d.x), y: Math.round(d.y), r: Math.round(d.r * 10) / 10, estado: d.estado, motivo: d.motivo, parece: d.parece, metal: d.metal, cuenta: d.cuenta })),
+  };
+  const texto = JSON.stringify(datos);
+  if (texto === f.enviado) return;
+  const src = f.imagen.src || f.imagen.toDataURL('image/jpeg', 0.9);
+  envio.enviarMuestra({ id: f.id, foto: f.enviado ? null : src.split(',')[1], datos });
+  f.enviado = texto;
+}
+
+async function pintarEnvio() {
+  const n = envio.activo() ? await envio.pendientes() : 0;
+  $('ver-envio').hidden = !envio.activo();
+  $('ver-envio').textContent = n ? `Fotos por enviar: ${n}` : 'Envío de fotos activado';
+}
+envio.alCambiar(pintarEnvio);
+
+function preguntarEnvio(codigo) {
+  const pon = (titulo, texto, no, si) => {
+    $('envio-titulo').textContent = titulo; $('envio-texto').textContent = texto;
+    $('envio-no').textContent = no; $('envio-si').textContent = si;
+  };
+  $('envio-no').onclick = () => $('envio').close();
+  $('envio-si').disabled = false;
+  if (codigo) {
+    pon('¿Enviar las fotos?', 'Cada foto que cuentes en este móvil se guardará en el Google Drive de quien te ha pasado el enlace, para enseñar a la app a contar mejor. Se envía la imagen entera: que salga solo la bandeja.', 'No', 'Sí, enviar');
+    $('envio-si').onclick = async () => {
+      $('envio-si').disabled = true;
+      $('envio-si').textContent = 'Probando…';
+      try { await envio.activar(codigo); $('envio').close(); pintarEnvio(); } catch (e) {
+        console.warn(e);
+        pon('No ha funcionado', 'No contesta el programa que guarda las fotos. Mira si hay conexión. Si la hay, en Google revisa que el acceso sea para «Cualquier usuario».', 'Cerrar', 'Reintentar');
+        $('envio-si').disabled = false;
+      }
+    };
+  } else {
+    pon('Envío de fotos activado', 'Las fotos que cuentas se guardan en el Google Drive de quien te pasó el enlace. Si no hay conexión, esperan aquí y se mandan después.', 'Dejar de enviar', 'Vale');
+    $('envio-no').onclick = async () => { await envio.desactivar(); $('envio').close(); };
+    $('envio-si').onclick = () => $('envio').close();
+  }
+  if (!$('envio').open) $('envio').showModal();
+}
+$('ver-envio').onclick = () => preguntarEnvio(null);
+function mirarEnlace() { const c = envio.codigoDelEnlace(); if (c) preguntarEnvio(c); }
+addEventListener('hashchange', mirarEnlace);
+
 // --- Cambiar el número a mano ----------------------------------------------
 
 let tecleo = null, nuevo = false; // nuevo: lo primero que se escriba sustituye al número
@@ -489,7 +554,7 @@ $('seguir').onclick = () => {
   caja.poner(moneda.id, {}); // aunque sea un cero, queda hecha
   if (caja.siguiente(moneda.id)) siguiente(); else { mostrar('inicio'); irALista(); }
 };
-$('ejemplo').onclick = () => usarImagen('img/ejemplo.jpg');
+$('ejemplo').onclick = () => usarImagen(EJEMPLO);
 $('archivo').onchange = (e) => {
   const f = e.target.files[0];
   if (f) usarImagen(URL.createObjectURL(f));
@@ -498,10 +563,13 @@ $('archivo').onchange = (e) => {
 
 // Al cambiar de app el móvil apaga la cámara: se vuelve a abrir al regresar.
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (!ocupado) cerrarCamara(video); }
+  if (document.hidden) { enviarFoto(); if (!ocupado) cerrarCamara(video); }
   else if (!$('camara').hidden && !ocupado && !DEMO && $('sin-camara').hidden) irACamara(moneda);
 });
 
 pintarLista();
+pintarEnvio();
+envio.vaciarCola();
+mirarEnlace();
 prepararDetector();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
