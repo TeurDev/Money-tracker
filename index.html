@@ -5,84 +5,115 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Cuentamonedas</title>
 <meta name="description" content="Cuenta las monedas de una bandeja con la cámara del móvil.">
-<meta name="theme-color" content="#22272c">
+<meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="img/icono-192.png">
 <link rel="apple-touch-icon" href="img/icono-180.png">
 <meta name="apple-mobile-web-app-title" content="Cuentamonedas">
+<link rel="preload" href="fuentes/onest.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="estilos.css">
 </head>
 <body>
 
+<svg hidden>
+  <symbol id="i-lapiz" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.500 20.500 2 22l1.500-5.500z"/></symbol>
+  <symbol id="i-linterna" viewBox="0 0 24 24"><path d="M18 6c0 2-2 2-2 4v10a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V10c0-2-2-2-2-4V2h12zM6 6h12M12 12v1"/></symbol>
+  <symbol id="i-camara" viewBox="0 0 24 24"><path d="M14.500 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3.200"/></symbol>
+  <symbol id="i-atras" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-abajo" viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></symbol>
+  <symbol id="i-aviso" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.500"/><path d="M12 7.500v5.500M12 16.500v.1"/></symbol>
+  <symbol id="i-bien" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500"/></symbol>
+</svg>
+
 <main id="inicio" class="pantalla">
-  <h1>¿Qué moneda vas a contar?</h1>
+  <header class="cabecera">
+    <h1 id="titulo">Monedas</h1>
+    <button id="abrir-referencia" class="boton suave chico" type="button" aria-haspopup="dialog"><span id="referencia"></span><svg><use href="#i-abajo"/></svg></button>
+  </header>
   <div id="monedas" class="monedas"></div>
-  <fieldset class="referencia">
-    <legend>Moneda de referencia en la bandeja</legend>
-    <label><input type="radio" name="ref" value="2e"><span>2 €</span></label>
-    <label><input type="radio" name="ref" value="1e"><span>1 €</span></label>
-    <label><input type="radio" name="ref" value=""><span>Sin ella</span></label>
-  </fieldset>
-  <footer class="pie">
-    <div class="total"><span>Total</span><strong id="total">0,00 €</strong></div>
-    <button id="ver-resumen" class="boton principal" type="button">Ver resumen</button>
+  <footer id="pie" class="pie">
+    <p id="importe" class="importe"></p>
+    <button id="terminar" class="boton texto" type="button">Terminar</button>
+  </footer>
+  <footer id="pie-borrar" class="pie" hidden>
+    <strong>¿Borrar todo?</strong>
+    <button id="no-borrar" class="boton borde chico" type="button">No</button>
+    <button id="borrar" class="boton principal chico" type="button">Sí, borrar</button>
   </footer>
 </main>
 
-<main id="camara" class="pantalla" hidden>
+<main id="camara" class="pantalla entera" hidden>
   <header class="barra">
-    <button id="cerrar-camara" class="boton texto" type="button">Volver</button>
-    <p class="contando">Monedas de <strong id="camara-moneda"></strong></p>
+    <button id="cerrar-camara" class="boton suave chico atras" type="button"><svg><use href="#i-atras"/></svg>Lista</button>
+    <h2 id="camara-moneda"></h2>
   </header>
+  <p id="pista" class="pista" role="status"></p>
   <div class="visor">
     <video id="video" playsinline muted autoplay></video>
     <canvas id="congelada" hidden></canvas>
   </div>
-  <p id="pista" class="pista" role="status"></p>
-  <div id="controles" class="controles disparo">
+  <div id="controles" class="disparo">
+    <button id="linterna" class="redondo" type="button" aria-pressed="false" hidden><span><svg><use href="#i-linterna"/></svg></span>Linterna</button>
     <button id="disparar" class="disparador" type="button" aria-label="Contar ahora"><span></span></button>
-    <button id="linterna" class="boton" type="button" aria-pressed="false" hidden>Linterna</button>
+    <button id="a-mano" class="redondo" type="button"><span><svg><use href="#i-lapiz"/></svg></span>A mano</button>
   </div>
-  <div id="sin-camara" class="controles alternativa" hidden>
+  <div id="sin-camara" class="alternativa" hidden>
     <button id="reintentar" class="boton principal" type="button">Volver a intentarlo</button>
-    <label class="boton">Elegir una foto<input id="archivo" type="file" accept="image/*"></label>
-    <button id="ejemplo" class="boton" type="button">Usar la foto de ejemplo</button>
+    <label class="boton suave">Elegir una foto<input id="archivo" type="file" accept="image/*"></label>
+    <button id="a-mano-2" class="boton suave" type="button">Poner a mano</button>
+    <button id="ejemplo" class="boton texto" type="button">Usar la foto de ejemplo</button>
+  </div>
+  <div class="bajo">
+    <button id="no-tengo" class="boton suave" type="button"></button>
+    <div id="modos" class="modos" role="group" aria-label="Qué hacer con la nueva foto" hidden>
+      <button id="modo-nueva" type="button">Cambiar la foto</button>
+      <button id="modo-sumar" type="button"></button>
+    </div>
   </div>
 </main>
 
-<main id="revision" class="pantalla" hidden>
-  <header class="barra">
-    <button id="cerrar-revision" class="boton texto" type="button">Volver</button>
-    <p class="contando">Monedas de <strong id="revision-moneda"></strong></p>
-  </header>
-  <div class="visor ampliable" id="lupa"><canvas id="marcas" role="img"></canvas></div>
-  <div class="resultado" aria-live="polite">
-    <p class="cuenta"><strong id="cuantas"></strong><span id="importe"></span></p>
-    <p id="aviso" class="aviso"></p>
-    <p id="comprobado" class="comprobado"></p>
-    <p id="corregir" class="comprobado"></p>
+<main id="revision" class="pantalla entera" hidden>
+  <div class="visor ampliable" id="lupa"><canvas id="marcas" role="img"></canvas><p id="sin-foto" hidden>Sin foto</p></div>
+  <h2 class="contando">Monedas de <span id="revision-moneda"></span></h2>
+
+  <div id="ver" class="panel">
+    <p id="cuantas" class="cuantas" aria-live="polite"></p>
+    <div id="errores" class="errores">
+      <button id="desplegar" type="button" aria-expanded="false" aria-controls="lista-errores"><svg><use href="#i-aviso"/></svg><span id="errores-texto"></span><svg class="flecha"><use href="#i-abajo"/></svg></button>
+      <ul id="lista-errores" hidden></ul>
+    </div>
+    <p id="correcto" class="correcto"></p>
+    <div id="fila-packs" class="packs">
+      <strong id="packs-de"></strong>
+      <button id="pack-menos" class="paso" type="button" aria-label="Quitar un pack">−</button>
+      <output id="packs"></output>
+      <button id="pack-mas" class="paso" type="button" aria-label="Añadir un pack">+</button>
+    </div>
+    <div class="pareja">
+      <button id="cambiar" class="boton suave" type="button"><svg><use href="#i-lapiz"/></svg>Cambiar</button>
+      <button id="repetir" class="boton suave" type="button"><svg><use href="#i-camara"/></svg><span></span></button>
+    </div>
+    <div class="salida">
+      <button id="cerrar-revision" class="boton borde alto atras" type="button"><svg><use href="#i-atras"/></svg>Lista</button>
+      <button id="seguir" class="boton principal alto" type="button"></button>
+    </div>
   </div>
-  <div class="acciones">
-    <button id="repetir" class="boton" type="button">Repetir</button>
-    <button id="contabilizar" class="boton principal" type="button">Contabilizar</button>
+
+  <div id="teclear" class="panel" hidden>
+    <div class="escribiendo">
+      <button id="una-menos" class="paso" type="button" aria-label="Quitar una">−</button>
+      <output id="tecleado" class="cuantas"></output>
+      <button id="una-mas" class="paso" type="button" aria-label="Añadir una">+</button>
+    </div>
+    <div id="teclas" class="teclas"></div>
   </div>
 </main>
 
-<main id="resumen" class="pantalla" hidden>
-  <header class="barra">
-    <button id="seguir" class="boton texto" type="button">Volver</button>
-  </header>
-  <h1>Resumen de monedas</h1>
-  <table>
-    <thead><tr><th scope="col">Moneda</th><th scope="col">Cantidad</th><th scope="col">Importe</th></tr></thead>
-    <tbody id="filas"></tbody>
-    <tfoot><tr><th scope="row">Total</th><td id="total-monedas"></td><td id="total-resumen"></td></tr></tfoot>
-  </table>
-  <p id="aviso-resumen" class="aviso"></p>
-  <div class="acciones"><button id="terminar" class="boton principal" type="button">Terminar y borrar</button></div>
-</main>
-
-<div id="mensaje" class="mensaje" role="status" hidden><span></span><button type="button">Deshacer</button></div>
+<dialog id="hoja" aria-labelledby="hoja-titulo">
+  <h2 id="hoja-titulo">Moneda de referencia</h2>
+  <p>Se pone a un lado de la bandeja para medir las demás. No se cuenta.</p>
+  <div id="referencias"></div>
+</dialog>
 
 <script type="module" src="js/app.js"></script>
 </body>

@@ -7,8 +7,10 @@ import { enviarMuestra } from './envio.js';
 
 const $ = (id) => document.getElementById(id);
 const euros = (c) => (c / 100).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
-const plural = (n, uno, varios) => `${n.toLocaleString('es-ES')} ${n === 1 ? uno : varios}`;
 const DEMO = new URLSearchParams(location.search).has('demo');
+const icono = (id) => `<svg aria-hidden="true"><use href="#i-${id}"/></svg>`;
+const corto = (m) => m.nombre.replace(' cént.', ''); // "20", "1 €"
+const nombre = (id) => MONEDAS.find((m) => m.id === id).nombre;
 
 const PISTAS = {
   abriendo: 'Abriendo la cámara…',
@@ -19,48 +21,90 @@ const PISTAS = {
   'sin-camara': 'No se ha podido abrir la cámara en este dispositivo.',
 };
 
-let moneda = null, ultimo = null, ocupado = false, turno = 0;
+let moneda = null, ocupado = false, turno = 0;
+// Lo visto en la última foto de cada moneda, para poder volver a ella desde la
+// lista. Solo en memoria: al cerrar o recargar la página desaparece.
+const fotos = new Map();
 const lienzo = $('congelada'), video = $('video'), extra = document.createElement('canvas');
 
-// --- Navegación -----------------------------------------------------------
+// --- Lista ----------------------------------------------------------------
 
 function mostrar(id) {
   document.querySelectorAll('.pantalla').forEach((p) => { p.hidden = p.id !== id; });
   scrollTo(0, 0);
 }
 
-function irAInicio(reciente) {
+function irALista() {
   turno++;
   ocupado = false;
   cerrarCamara(video);
-  pintarInicio(reciente);
+  // Un cero solo cuenta como hecho si se ha dicho "No tengo" o "Seguir".
+  if (!$('revision').hidden && !caja.total(moneda.id)) { caja.quitar(moneda.id); fotos.delete(moneda.id); }
+  preguntarBorrar(false);
+  pintarLista();
   mostrar('inicio');
 }
 
-function pintarInicio(reciente) {
+const disco = (m) => `<span class="hueco"><span class="disco" style="--mm:${m.mm};--metal:var(--${m.aro || m.metal});--centro:var(--${m.centro || m.metal});--borde:${m.centro ? 0.15 : 0.04}">${m.cifra}</span></span>`;
+
+function pintarLista() {
+  const primera = MONEDAS.find((m) => !caja.contada(m.id));
+  $('titulo').textContent = primera ? 'Monedas' : 'Todo contado';
   $('monedas').replaceChildren(...MONEDAS.map((m) => {
-    const c = caja.de(m.id), b = document.createElement('button');
+    const hecha = caja.contada(m.id), n = caja.total(m.id), { packs } = caja.de(m.id), b = document.createElement('button');
     b.type = 'button';
-    b.className = 'moneda' + (m.id === reciente ? ' recien' : '');
-    b.style.cssText = `--mm:${m.mm};--metal:var(--${m.aro || m.metal});--centro:var(--${m.centro || m.metal});--aro:${m.centro ? 0.024 : 0.008}`;
-    b.setAttribute('aria-label', `Contar monedas de ${m.nombre}` + (c.n ? `. Llevas ${c.n}` : ''));
-    b.innerHTML = `<span class="disco">${m.cifra}</span><span class="apunte">${c.n
-      ? `<strong>${c.n.toLocaleString('es-ES')}</strong><span>${euros(c.n * m.centimos)}</span>`
-      : `<span>${m.nombre}</span>`}</span>`;
-    b.onclick = () => irACamara(m);
+    b.className = 'moneda' + (m === primera ? ' toca' : '');
+    b.setAttribute('aria-label', hecha ? `${m.nombre}: ${n}. Cambiar` : `Contar las de ${m.nombre}`);
+    b.innerHTML = `${disco(m)}<span class="nombre">${m.nombre}${packs
+      ? `<small>${packs} ${packs === 1 ? 'pack' : 'packs'} y ${caja.sueltas(m.id)} sueltas</small>` : ''}</span>${hecha
+      ? `<span class="hecha"><strong>${n}</strong>${icono('lapiz')}</span>` : '<span class="contar">Contar</span>'}`;
+    b.onclick = () => (hecha ? irAResultado(m) : irACamara(m));
     return b;
   }));
-  const t = caja.totales();
-  $('total').textContent = euros(t.centimos);
-  $('ver-resumen').disabled = !t.n;
+  $('importe').textContent = `Importe: ${euros(caja.centimos())}`;
+  $('terminar').disabled = !MONEDAS.some((m) => caja.contada(m.id));
+  const r = caja.referencia();
+  $('referencia').textContent = r ? `Referencia ${nombre(r)}` : 'Sin referencia';
 }
+
+function preguntarBorrar(si) {
+  $('pie').hidden = si;
+  $('pie-borrar').hidden = !si;
+}
+$('terminar').onclick = () => { preguntarBorrar(true); $('no-borrar').focus({ preventScroll: true }); };
+$('no-borrar').onclick = () => preguntarBorrar(false);
+$('borrar').onclick = () => { caja.vaciar(); fotos.clear(); preguntarBorrar(false); pintarLista(); };
+
+// --- Moneda de referencia -------------------------------------------------
+
+function pintarReferencias() {
+  const filas = [['2e', 'De 2 €', 'La más fiable'], ['1e', 'De 1 €', 'Si no tienes una de 2 €'], [null, 'Ninguna', 'Puede fallar más']];
+  $('referencias').replaceChildren(...filas.map(([id, titulo, detalle]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('aria-pressed', caja.referencia() === id);
+    b.innerHTML = `${id ? disco(MONEDAS.find((m) => m.id === id)) : '<span class="hueco"></span>'}<span class="nombre">${titulo}<small>${detalle}</small></span>${icono('bien')}`;
+    b.onclick = () => { caja.ponerReferencia(id); $('hoja').close(); pintarLista(); };
+    return b;
+  }));
+}
+$('abrir-referencia').onclick = () => { pintarReferencias(); $('hoja').showModal(); };
+$('hoja').onclick = (e) => { if (e.target === $('hoja')) $('hoja').close(); }; // tocar fuera
 
 // --- Cámara ---------------------------------------------------------------
 
+let modo = 'nueva'; // qué hacer con la próxima foto: 'nueva' cambia la anterior, 'sumar' la añade
+
 async function irACamara(m, exigirMovimiento = false) {
   moneda = m;
-  ocultarMensaje();
-  $('camara-moneda').textContent = $('revision-moneda').textContent = m.nombre;
+  modo = 'nueva';
+  $('camara-moneda').textContent = m.nombre;
+  const antes = caja.sueltas(m.id) > 0, sig = caja.siguiente(m.id);
+  $('modos').hidden = !antes;
+  $('no-tengo').hidden = antes;
+  $('no-tengo').textContent = sig ? `No tengo, seguir con las de ${corto(sig)}` : 'No tengo, ver la lista';
+  $('modo-sumar').textContent = `Sumar a las ${caja.total(m.id)}`;
+  pintarModo();
   mostrar('camara');
   lienzo.hidden = true;
   $('sin-camara').hidden = true;
@@ -68,20 +112,32 @@ async function irACamara(m, exigirMovimiento = false) {
   $('disparar').disabled = true;
   progreso(0);
   const mio = ++turno;
+  ocupado = false;
   if (DEMO) return usarImagen('img/ejemplo.jpg');
   pista('abriendo');
   try {
     await abrirCamara(video);
   } catch (e) {
-    if (mio !== turno) return cerrarCamara(video);
+    if (mio !== turno) return $('camara').hidden ? cerrarCamara(video) : undefined;
     return sinCamara(e.name === 'NotAllowedError' ? 'permiso' : 'sin-camara');
   }
-  if (mio !== turno) return moneda && !$('camara').hidden ? undefined : cerrarCamara(video);
+  if (mio !== turno) return $('camara').hidden ? cerrarCamara(video) : undefined;
   $('linterna').hidden = !hayLinterna();
   if (conLuz && hayLinterna()) { await ponerLuz(true); await espera(CONFIG.msLinterna); }
   if (mio !== turno) return;
-  enDirecto('inicio', exigirMovimiento);
+  // Si ya había una foto, no se dispara sola hasta elegir qué hacer con ella.
+  if (antes) { pista('inicio'); $('disparar').disabled = false; } else enDirecto('inicio', exigirMovimiento);
 }
+
+function pintarModo() {
+  $('modo-nueva').setAttribute('aria-pressed', modo === 'nueva');
+  $('modo-sumar').setAttribute('aria-pressed', modo === 'sumar');
+}
+for (const m of ['nueva', 'sumar']) $(`modo-${m}`).onclick = () => {
+  modo = m;
+  pintarModo();
+  if (!ocupado && !$('disparar').disabled && !$('controles').hidden) enDirecto('inicio', true);
+};
 
 // Se queda como la dejes mientras la página esté abierta.
 let conLuz = false;
@@ -103,31 +159,30 @@ function enDirecto(clave, exigirMovimiento) {
   pista(clave);
   lienzo.hidden = true;
   $('disparar').disabled = false;
-  vigilar(video, { progreso, exigirMovimiento, alQuedarseQuieto: () => contar(video) });
+  vigilar(video, { progreso, exigirMovimiento, alQuedarseQuieto: () => contar(video, true) });
 }
 
 function sinCamara(clave) {
   dejarDeVigilar();
   pista(clave);
+  lienzo.hidden = true;
   $('controles').hidden = true;
   $('sin-camara').hidden = false;
 }
 
-const nombre = (id) => MONEDAS.find((m) => m.id === id).nombre;
-const sinPunto = (t) => t.replace(/\.$/, '');
 // La referencia solo se usa si no se están contando justo las de ese tipo.
 const refActiva = () => (caja.referencia() !== moneda.id ? caja.referencia() : null);
 function pista(clave) {
-  $('pista').textContent = clave !== 'inicio' ? PISTAS[clave]
-    : refActiva() ? `Pon también una de ${nombre(refActiva())} como referencia. Encuadra todo y deja el móvil quieto.`
-      : caja.referencia() ? `Se cuentan todas las de ${moneda.nombre}, sin apartar ninguna. Encuadra todo y deja el móvil quieto.`
-        : 'Encuadra la bandeja entera y deja el móvil quieto.';
+  $('pista').textContent = clave === 'otras' ? `No veo ninguna de ${moneda.nombre.replace(/\.$/, '')}. Cámbialas, o pulsa el botón para contar igual.`
+    : clave !== 'inicio' ? PISTAS[clave]
+      : refActiva() ? `Pon las de ${moneda.nombre} y una de ${nombre(refActiva())} a un lado`
+        : `Pon las de ${moneda.nombre}` + (caja.referencia() ? ', sin apartar ninguna' : '');
 }
 const progreso = (p) => $('disparar').style.setProperty('--quieto', p);
 
 const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
-async function contar(origen) {
+async function contar(origen, sola = false) {
   if (ocupado) return;
   const enVivo = origen === video;
   if (enVivo && !video.videoWidth) return;
@@ -165,7 +220,12 @@ async function contar(origen) {
   } catch (e) { console.error(e); r = { error: 'fallo' }; }
   if (mio !== turno) return;
   ocupado = false;
-  if (!r.error) return revisar(r, discos);
+  if (!r.error) {
+    // Al pasar de una moneda a otra puede quedar la bandeja de antes: si se ha
+    // disparado sola y no hay ninguna de las que tocan, se sigue esperando.
+    if (!sola || discos.some((d) => d.estado === 'si')) return guardarFoto(r, discos);
+    r.error = 'otras';
+  }
   progreso(0);
   if (enVivo) enDirecto(r.error, true); else sinCamara(r.error);
 }
@@ -177,85 +237,149 @@ function usarImagen(url) {
   img.src = url;
 }
 
-// --- Revisión -------------------------------------------------------------
+function noTengo() {
+  caja.quitar(moneda.id);
+  caja.poner(moneda.id, {});
+  fotos.delete(moneda.id);
+  siguiente();
+}
 
-// ultimo.discos: cada moneda vista. "cuenta" es lo que vale; tocarla lo cambia.
-function revisar(r, discos) {
-  ultimo = {
-    ancho: r.ancho, alto: r.alto, comprobado: r.comprobado, regla: r.regla,
+function siguiente() {
+  const m = caja.siguiente(moneda.id);
+  if (!m) return irALista();
+  dejarDeVigilar();
+  irACamara(m, true);
+}
+
+// --- Resultado ------------------------------------------------------------
+
+// foto.discos: cada moneda vista. "cuenta" es lo que vale; tocarla lo cambia.
+function guardarFoto(r, discos) {
+  const copia = document.createElement('canvas');
+  copia.width = r.ancho; copia.height = r.alto;
+  copia.getContext('2d').drawImage(lienzo, 0, 0);
+  const imagen = new Image();
+  const foto = {
+    imagen: copia, ancho: r.ancho, alto: r.alto, comprobado: r.comprobado, regla: r.regla, refPedida: refActiva(),
     referencia: discos.some((d) => d.estado === 'ref'),
-    discos: discos.map((d) => ({ ...d, cuenta: d.estado === 'si', aMano: false })),
+    discos: discos.map((d) => ({ ...d, cuenta: d.estado === 'si' })).sort((a, b) => a.y - b.y),
   };
+  // En JPEG ocupa mucha menos memoria que en un lienzo.
+  imagen.onload = () => { foto.imagen = imagen; copia.width = copia.height = 0; };
+  imagen.src = copia.toDataURL('image/jpeg', 0.85);
+  fotos.set(moneda.id, foto);
+  const c = caja.de(moneda.id), n = foto.discos.filter((d) => d.cuenta).length;
+  caja.poner(moneda.id, modo === 'sumar' ? { base: c.base + c.foto + c.mano, foto: n, mano: 0 } : { base: 0, foto: n, mano: 0 });
+  enviarMuestra(lienzo, foto, moneda.id);
+  irAResultado(moneda);
+}
+
+function irAResultado(m) {
+  turno++;
+  dejarDeVigilar();
+  moneda = m;
+  $('revision-moneda').textContent = m.nombre;
   $('lupa').classList.remove('cerca');
+  desplegar(false);
+  teclear(null);
+  pintarResultado();
   mostrar('revision');
-  pintarRevision();
 }
 
-function pintarRevision() {
-  const { discos } = ultimo;
-  const si = discos.filter((d) => d.cuenta), no = discos.filter((d) => !d.cuenta && d.estado !== 'ref');
-  const n = si.length;
-  pintarMarcas();
-  $('cuantas').textContent = plural(n, 'moneda', 'monedas');
-  $('importe').textContent = euros(n * moneda.centimos);
-  $('aviso').textContent = no.length ? explicar(no, n) : 'Todo contado';
-  $('aviso').classList.toggle('bien', !no.length);
-  // Si no está la referencia elegida, sirve otra de 1 o 2 € que haya a la vista.
-  const falta = refActiva() && !ultimo.referencia, ok = ultimo.comprobado && (!falta || !!ultimo.regla);
-  $('comprobado').textContent = ok
-    ? (ultimo.referencia ? `Comprobado con la de ${nombre(refActiva())}, que no se cuenta.`
-      : ultimo.regla && ultimo.regla !== moneda.id ? `Comprobado con una de ${nombre(ultimo.regla)} que hay en la imagen.` : '')
-    : falta ? `No veo la de ${nombre(refActiva())} de referencia. ${ultimo.comprobado ? '' : 'Tamaño sin comprobar.'}`
-      : 'Sin referencia: el tamaño no está comprobado. Añade una de 1 o 2 €.';
-  $('comprobado').classList.toggle('ojo', !ok);
-  const mano = discos.filter((d) => d.aMano).length;
-  $('corregir').textContent = mano ? `${plural(mano, 'cambiada', 'cambiadas')} a mano.` : '¿Algo mal? Toca esa moneda para corregirlo.';
-  $('contabilizar').textContent = no.length ? 'Contabilizar igual' : 'Contabilizar';
-  $('contabilizar').hidden = !n;
-  $('marcas').setAttribute('aria-label', `${plural(n, 'moneda contada', 'monedas contadas')}. ${no.length ? $('aviso').textContent : ''}`);
+const foto = () => fotos.get(moneda.id);
+const fallosDe = (f) => f.discos.filter((d) => d.estado === 'no' || (d.estado === 'si' && !d.cuenta));
+
+function pintarResultado() {
+  const f = foto(), c = caja.de(moneda.id), sig = caja.siguiente(moneda.id);
+  ponerNumero($('cuantas'), caja.total(moneda.id));
+  $('fila-packs').hidden = !moneda.pack;
+  $('packs-de').textContent = `Packs de ${moneda.pack}`;
+  $('packs').textContent = c.packs;
+  $('pack-menos').disabled = !c.packs;
+  $('repetir').lastElementChild.textContent = f || c.base + c.foto ? 'Repetir foto' : 'Hacer foto';
+  $('seguir').textContent = sig ? `Seguir con las de ${corto(sig)}` : 'Ver la lista';
+  $('marcas').hidden = !f;
+  $('sin-foto').hidden = !!f;
+  if (f) pintarMarcas(f);
+  pintarErrores(f);
 }
 
-const METALES = { cobre: ['de cobre', 'de cobre'], oro: ['dorada', 'doradas'] };
+function ponerNumero(e, n) {
+  e.textContent = n;
+  e.classList.toggle('larga', String(n).length > 3);
+}
 
-// "No contadas: 3 de 50 cént. y 2 encimadas o poco claras."
-function explicar(no, contadas) {
-  const grupos = new Map();
-  for (const d of no) {
-    const t = d.estado === 'si' ? ['quitada a mano', 'quitadas a mano']
-      : d.motivo === 'forma' ? ['encimada o poco clara', 'encimadas o poco claras']
-      : d.motivo === 'cortada' ? ['cortada por el borde', 'cortadas por el borde']
-      : d.motivo === 'ajena' ? ['que no parece de euro', 'que no parecen de euro']
-      : d.parece && d.parece !== moneda.id ? Array(2).fill(`de ${nombre(d.parece).replace(' ', '\u00a0')}`)
-      : d.motivo === 'color' && d.metal !== moneda.metal && METALES[d.metal] ? METALES[d.metal]
-      : d.motivo === 'color' ? ['de otro color', 'de otro color'] : ['de otro tamaño', 'de otro tamaño'];
-    const g = grupos.get(t[1]) || { t, n: 0 };
-    g.n++;
-    grupos.set(t[1], g);
+const METALES = { cobre: 'Es de cobre', oro: 'Es dorada' };
+function motivo(d) {
+  if (d.estado === 'si') return 'Quitada a mano';
+  if (d.cuenta) return 'Contada';
+  if (d.motivo === 'forma') return 'Encimada o poco clara';
+  if (d.motivo === 'cortada') return 'Cortada por el borde';
+  if (d.motivo === 'ajena') return 'No parece de euro';
+  if (d.parece && d.parece !== moneda.id) return `Parece de ${nombre(d.parece)}`;
+  if (d.motivo === 'color') return (d.metal !== moneda.metal && METALES[d.metal]) || 'Es de otro color';
+  return 'Es de otro tamaño';
+}
+
+function pintarErrores(f) {
+  const fallos = f ? fallosDe(f) : [], notas = [];
+  if (f) {
+    const contadas = f.discos.filter((d) => d.cuenta).length;
+    if (fallos.filter((d) => !d.cuenta && (d.motivo === 'color' || d.motivo === 'tamano')).length > contadas) notas.push(`¿Seguro que son de ${moneda.nombre}?`);
+    if (f.refPedida && !f.referencia && !f.comprobado) notas.push(`No veo la de ${nombre(f.refPedida)}: el tamaño está sin comprobar`);
   }
-  const partes = [...grupos.values()].sort((a, b) => b.n - a.n).map(({ t, n }) => `${n}\u00a0${n === 1 ? t[0] : t[1]}`);
-  const lista = partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes.at(-1)}` : partes[0];
-  const intrusas = no.filter((d) => d.motivo === 'color' || d.motivo === 'tamano').length;
-  return `No contadas: ${sinPunto(lista)}.` + (intrusas > contadas ? ` ¿Seguro que son de ${moneda.nombre}?` : '');
+  const quedan = fallos.filter((d) => !d.cuenta).length + notas.length;
+  $('errores').hidden = !(fallos.length + notas.length);
+  $('correcto').hidden = !$('errores').hidden;
+  $('errores-texto').textContent = !quedan ? 'Todo comprobado' : quedan === 1 ? 'Hay 1 error, compruébalo' : `Hay ${quedan} errores, compruébalos`;
+  $('correcto').textContent = !f ? (caja.de(moneda.id).foto ? 'La foto ya no está guardada' : 'Puesto a mano')
+    : f.comprobado ? 'Todas correctas' : 'Sin referencia: tamaño sin comprobar';
+  $('lista-errores').replaceChildren(...notas.map((t) => {
+    const li = document.createElement('li');
+    li.innerHTML = '<b>!</b><span></span>';
+    li.lastElementChild.textContent = t;
+    return li;
+  }), ...fallos.map((d, i) => {
+    const li = document.createElement('li');
+    li.className = d.cuenta ? 'contada' : '';
+    li.innerHTML = `<b>${i + 1}</b><span>${motivo(d)}</span><button type="button" aria-label="${d.cuenta ? 'Quitar' : 'Contar'} la moneda ${i + 1}">${d.cuenta ? 'Quitar' : 'Contarla'}</button>`;
+    li.lastElementChild.onclick = () => {
+      alternar(d);
+      $('lista-errores').querySelectorAll('li')[notas.length + i]?.querySelector('button')?.focus({ preventScroll: true });
+    };
+    return li;
+  }));
 }
+
+function alternar(d) {
+  d.cuenta = !d.cuenta;
+  caja.poner(moneda.id, { foto: caja.de(moneda.id).foto + (d.cuenta ? 1 : -1) });
+  pintarResultado();
+}
+
+function desplegar(si) {
+  $('desplegar').setAttribute('aria-expanded', si);
+  $('lista-errores').hidden = !si;
+}
+$('desplegar').onclick = () => desplegar($('lista-errores').hidden);
 
 // Lo que se escribe encima de cada moneda.
 function rotulo(d) {
   if (d.estado === 'ref') return 'ref.';
-  if (d.cuenta) return moneda.id.replace('e', ' €');
+  if (d.cuenta) return corto(moneda);
   if (d.estado === 'si') return 'no';
   if (d.motivo === 'ajena') return 'no €';
   if (d.motivo === 'cortada') return 'cortada';
-  if (d.motivo === 'forma') return '?';
-  if (d.parece && d.parece !== moneda.id) return d.parece.replace('e', ' €');
+  if (d.motivo !== 'forma' && d.parece && d.parece !== moneda.id) return corto(MONEDAS.find((m) => m.id === d.parece));
   if (d.motivo === 'color' && d.metal !== moneda.metal) return { cobre: 'cobre', oro: 'dorada' }[d.metal] || '?';
   return '?';
 }
 
-function pintarMarcas() {
-  const c = $('marcas'), { ancho, alto, discos } = ultimo;
+function pintarMarcas(f) {
+  const c = $('marcas'), { ancho, alto, discos } = f, fallos = fallosDe(f);
   c.width = ancho; c.height = alto;
   const x = c.getContext('2d');
-  x.drawImage(lienzo, 0, 0);
+  x.drawImage(f.imagen, 0, 0);
   const g = Math.max(ancho, alto) / 400;
   // Con muchas, los nombres de las contadas estorban: basta el círculo verde.
   const todas = discos.length <= 40;
@@ -263,9 +387,9 @@ function pintarMarcas() {
     const mal = !d.cuenta && d.estado !== 'ref';
     x.beginPath();
     x.arc(d.x, d.y, d.r * (mal ? 1.04 : 1), 0, 7);
-    x.lineWidth = g * (mal || d.estado === 'ref' ? 1.7 : d.aMano ? 2 : 1);
-    x.strokeStyle = mal ? '#ff4d3d' : d.estado === 'ref' ? '#62b6ff' : '#3ddc84';
-    if (mal) { x.fillStyle = '#ff4d3d33'; x.fill(); }
+    x.lineWidth = g * (mal || d.estado === 'ref' ? 1.7 : d.estado === 'no' ? 2 : 1);
+    x.strokeStyle = mal ? '#ff5a48' : d.estado === 'ref' ? '#7cc0ff' : '#46e08c';
+    if (mal) { x.fillStyle = '#ff5a4833'; x.fill(); }
     x.stroke();
   }
   x.textAlign = 'center';
@@ -274,77 +398,97 @@ function pintarMarcas() {
   x.strokeStyle = '#181c20';
   x.fillStyle = '#fff';
   for (const d of discos) {
-    if (d.cuenta && !todas && !d.aMano) continue;
+    if (d.cuenta && !todas && d.estado === 'si') continue;
     const t = rotulo(d), cuerpo = Math.min(g * 9, d.r * (t.length > 4 ? 0.5 : 0.75));
-    x.font = `800 ${cuerpo}px Archivo, sans-serif`;
+    x.font = `800 ${cuerpo}px Onest, sans-serif`;
     x.lineWidth = cuerpo * 0.22;
     x.strokeText(t, d.x, d.y); x.fillText(t, d.x, d.y);
   }
+  // El mismo número que lleva en la lista de errores.
+  fallos.forEach((d, i) => {
+    if (d.cuenta) return;
+    const r = Math.max(g * 5.5, d.r * 0.3);
+    const px = Math.min(ancho - r, Math.max(r, d.x + d.r * 0.78)), py = Math.min(alto - r, Math.max(r, d.y - d.r * 0.78));
+    x.beginPath(); x.arc(px, py, r, 0, 7);
+    x.fillStyle = '#fff'; x.fill();
+    x.fillStyle = '#a3271d';
+    x.font = `800 ${r * 1.25}px Onest, sans-serif`;
+    x.fillText(i + 1, px, py + r * 0.06);
+  });
+  const n = discos.filter((d) => d.cuenta).length;
+  c.setAttribute('aria-label', `Foto de la bandeja: ${n} contadas, ${fallos.filter((d) => !d.cuenta).length} sin contar`);
 }
 
 // Tocar una moneda la cambia. Si se ve demasiado pequeña para atinar con el
 // dedo, el primer toque acerca la imagen. Tocar fuera acerca o aleja.
 $('lupa').onclick = (e) => {
+  if (!foto()) return;
   const v = $('lupa'), c = $('marcas'), b = c.getBoundingClientRect();
   const lejos = !v.classList.contains('cerca');
   const esc = lejos ? Math.min(b.width / c.width, b.height / c.height) : 1;
   const px = (e.clientX - b.left - (lejos ? (b.width - c.width * esc) / 2 : 0)) / esc;
   const py = (e.clientY - b.top - (lejos ? (b.height - c.height * esc) / 2 : 0)) / esc;
-  const d = ultimo.discos.filter((m) => m.estado !== 'ref')
+  const d = foto().discos.filter((m) => m.estado !== 'ref')
     .map((m) => [Math.hypot(m.x - px, m.y - py) / m.r, m]).filter(([q]) => q < 1.1).sort((a, z) => a[0] - z[0])[0]?.[1];
-  if (d && d.r * esc >= 15) {
-    d.cuenta = !d.cuenta;
-    d.aMano = d.cuenta !== (d.estado === 'si');
-    return pintarRevision();
-  }
+  // Mientras se escribe el número, la foto solo se mira.
+  if (d && d.r * esc >= 15 && tecleo === null) return alternar(d);
   if (v.classList.toggle('cerca')) v.scrollTo(px - v.clientWidth / 2, py - v.clientHeight / 2);
 };
 
-$('contabilizar').onclick = () => {
-  const n = ultimo.discos.filter((d) => d.cuenta).length;
-  caja.sumar(moneda.id, n, ultimo.discos.filter((d) => !d.cuenta && d.estado === 'no').length);
-  enviarMuestra(lienzo, ultimo, moneda.id);
-  irAInicio(moneda.id);
-  mensaje(`${plural(n, 'moneda', 'monedas')} de ${moneda.nombre}`);
-};
+// --- Cambiar el número a mano ----------------------------------------------
 
-// --- Resumen --------------------------------------------------------------
+let tecleo = null, nuevo = false; // nuevo: lo primero que se escriba sustituye al número
 
-function irAResumen() {
-  const t = caja.totales();
-  $('filas').replaceChildren(...MONEDAS.filter((m) => caja.de(m.id).n).map((m) => {
-    const n = caja.de(m.id).n, f = document.createElement('tr');
-    f.innerHTML = `<th scope="row">${m.nombre}</th><td>${n.toLocaleString('es-ES')}</td><td>${euros(n * m.centimos)}</td>`;
-    return f;
-  }));
-  $('total-monedas').textContent = t.n.toLocaleString('es-ES');
-  $('total-resumen').textContent = euros(t.centimos);
-  $('aviso-resumen').textContent = t.dudas ? `${plural(t.dudas, 'moneda se quedó', 'monedas se quedaron')} en rojo sin contar.` : '';
-  ocultarMensaje();
-  mostrar('resumen');
+function teclear(texto, esNuevo = false) {
+  tecleo = texto;
+  nuevo = esNuevo;
+  $('ver').hidden = texto !== null;
+  $('teclear').hidden = texto === null;
+  if (texto === null) return;
+  ponerNumero($('tecleado'), texto || '0');
+  $('tecleado').classList.toggle('nuevo', nuevo);
 }
+const MAXIMO = 9999;
+const tecla = (k) => teclear(k === 'Borrar' ? tecleo.slice(0, -1) : String(Number((nuevo ? '' : tecleo) + k)).slice(0, 4));
+const salto = (d) => teclear(String(Math.min(MAXIMO, Math.max(0, Number(tecleo) + d))));
+$('teclas').replaceChildren(...['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Borrar', '0', 'Listo'].map((k) => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = k;
+  if (k === 'Listo') b.className = 'listo';
+  b.onclick = k !== 'Listo' ? () => tecla(k) : () => {
+    caja.escribir(moneda.id, Number(tecleo));
+    teclear(null);
+    pintarResultado();
+  };
+  return b;
+}));
+$('una-menos').onclick = () => salto(-1);
+$('una-mas').onclick = () => salto(1);
+const cambiar = () => teclear(String(caja.total(moneda.id)), true);
 
-// --- Mensaje con "Deshacer" -----------------------------------------------
-
-let tiempo = 0;
-function mensaje(texto) {
-  $('mensaje').firstElementChild.textContent = texto;
-  $('mensaje').hidden = false;
-  clearTimeout(tiempo);
-  tiempo = setTimeout(ocultarMensaje, 4000);
+function aMano() {
+  cerrarCamara(video);
+  ocupado = false;
+  irAResultado(moneda);
+  cambiar();
 }
-function ocultarMensaje() { $('mensaje').hidden = true; }
-
-$('mensaje').lastElementChild.onclick = () => { caja.deshacer(); ocultarMensaje(); pintarInicio(); };
 
 // --- Botones --------------------------------------------------------------
 
 $('disparar').onclick = () => contar(video);
 $('reintentar').onclick = () => irACamara(moneda);
 $('repetir').onclick = () => irACamara(moneda, true);
-$('cerrar-camara').onclick = $('cerrar-revision').onclick = $('seguir').onclick = () => irAInicio();
-$('ver-resumen').onclick = irAResumen;
-$('terminar').onclick = () => { caja.vaciar(); irAInicio(); mensaje('Conteo borrado'); };
+$('a-mano').onclick = $('a-mano-2').onclick = aMano;
+$('no-tengo').onclick = noTengo;
+$('cambiar').onclick = cambiar;
+$('pack-mas').onclick = () => { caja.poner(moneda.id, { packs: caja.de(moneda.id).packs + 1 }); pintarResultado(); };
+$('pack-menos').onclick = () => { caja.poner(moneda.id, { packs: Math.max(0, caja.de(moneda.id).packs - 1) }); pintarResultado(); };
+$('cerrar-camara').onclick = $('cerrar-revision').onclick = irALista;
+$('seguir').onclick = () => {
+  caja.poner(moneda.id, {}); // aunque sea un cero, queda hecha
+  if (caja.siguiente(moneda.id)) siguiente(); else { mostrar('inicio'); irALista(); }
+};
 $('ejemplo').onclick = () => usarImagen('img/ejemplo.jpg');
 $('archivo').onchange = (e) => {
   const f = e.target.files[0];
@@ -358,11 +502,6 @@ document.addEventListener('visibilitychange', () => {
   else if (!$('camara').hidden && !ocupado && !DEMO && $('sin-camara').hidden) irACamara(moneda);
 });
 
-document.querySelectorAll('input[name=ref]').forEach((i) => {
-  i.checked = i.value === (caja.referencia() || '');
-  i.onchange = () => caja.ponerReferencia(i.value || null);
-});
-
-pintarInicio();
+pintarLista();
 prepararDetector();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

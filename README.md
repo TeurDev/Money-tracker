@@ -1,26 +1,28 @@
 # Cuentamonedas
 
-Cuenta las monedas de una bandeja con la cámara del móvil. Eliges la moneda, enfocas la bandeja negra y sale cuántas hay y cuánto suman.
+Cuenta las monedas de una bandeja con la cámara del móvil. Eliges la moneda, enfocas la bandeja negra y sale cuántas hay.
 
-![Elegir moneda, enfocar, revisar y resumen](docs/pantallas.jpg)
+![Lista, resultado, errores y cambiar el número](docs/pantallas.jpg)
 
-*Pruebas con monedas reales sobre una funda negra.*
+*Capturas con la bandeja de ejemplo.*
 
 Nació de un problema real: contar la caja al final del turno cuando la máquina de contar monedas se ha roto.
 
 ## Cómo se usa
 
-1. Extiende en la bandeja negra **un solo tipo de moneda**, sin montones.
-2. Añade a un lado **una moneda de 2 € como referencia** (o de 1 €, según lo que elijas en la pantalla de inicio). No se cuenta.
-3. Toca en la pantalla la moneda que vas a contar.
-4. Encuadra la bandeja entera, desde arriba, y deja el móvil quieto. Se captura sola; también puedes pulsar el botón.
-5. Revisa las marcas. Cada moneda lleva escrito lo que parece. **Toca una moneda** para contarla o quitarla a mano; toca fuera para ampliar.
-   - **Círculo verde:** moneda contada.
-   - **Borde rojo:** no es la moneda elegida, o está encimada o poco clara. **No se cuenta**, y se explica por qué.
-   - **Círculo azul:** la moneda de referencia.
-6. **Repetir** si quieres separar las rojas, o **Contabilizar igual** para quedarte solo con las verdes.
+1. En la lista, pulsa **Contar** en la moneda que toque.
+2. Extiende en la bandeja negra **un solo tipo de moneda**, sin montones, y a un lado **una de 2 € como referencia** (o de 1 €, o ninguna: se elige arriba a la derecha). La de referencia no se cuenta.
+3. Encuadra la bandeja entera, desde arriba, y deja el móvil quieto. Se cuenta sola; también puedes pulsar el botón.
+4. Sale el número. En esa misma pantalla puedes:
+   - **Mirar los errores:** si algo no está claro, avisa. Al desplegarlo se ve cada uno, con el mismo número que lleva la moneda en la foto. **Contarla** la suma. También vale tocar la moneda en la foto.
+   - **Sumar packs** (cartuchos de 50, 40 o 25 monedas, según el tipo).
+   - **Cambiar** el número a mano.
+   - **Repetir foto**, para cambiarla o para sumar otra bandeja.
+5. **Seguir con las de…** pasa a la siguiente que falte y **Lista** vuelve al inicio. Si no hay de una, **No tengo** la salta.
 
-Si vuelves a contar la misma moneda, se suma a lo que llevabas. En **Ver resumen** está todo para anotarlo.
+Tocando un número de la lista se puede corregir más tarde. **Terminar** lo borra todo para el próximo cierre.
+
+En la foto, el círculo verde es una moneda contada, el rojo una que **no se cuenta** y el azul la de referencia.
 
 Para probarlo sin monedas, añade `?demo` al final de la dirección.
 
@@ -40,7 +42,7 @@ Si no ve la elegida, usa cualquier otra de 1 o 2 € que haya en la imagen. Se p
 
 ## Privacidad
 
-Todo se calcula en el móvil. Las imágenes no se guardan ni se envían. Los totales se guardan solo en ese navegador hasta pulsar "Terminar y borrar".
+Todo se calcula en el móvil. Las imágenes no se guardan ni se envían. Las cantidades se guardan solo en ese navegador hasta pulsar "Terminar".
 
 ## Cómo funciona
 
@@ -64,10 +66,14 @@ La regla es: **ante la duda, rojo**.
 | `js/detector.js` | Puerta de entrada al detector |
 | `js/worker-opencv.js`, `js/detector-opencv.js` | El detector actual |
 | `js/consenso.js` | Compara varios fotogramas y vota |
-| `js/caja.js` | Totales |
+| `js/caja.js` | Cantidades, packs y correcciones |
 | `js/envio.js` | Envío de fotos para entrenar la IA (apagado) |
 | `js/config.js` | Ajustes |
 | `sw.js` | Copia en el móvil, para abrir rápido y sin conexión |
+
+### Cambiar colores y packs
+
+Los colores están al principio de `estilos.css`. Las monedas por pack, en `js/config.js`.
 
 ### Ajustar el detector
 
@@ -90,4 +96,4 @@ Y abre `http://localhost:8000`. En el móvil la cámara exige HTTPS, así que ha
 
 ## Créditos
 
-[OpenCV.js](https://github.com/TechStark/opencv-js) (Apache 2.0) y la tipografía [Archivo](https://github.com/Omnibus-Type/Archivo) (OFL). Sus licencias están en `vendor/` y `fuentes/`.
+[OpenCV.js](https://github.com/TechStark/opencv-js) (Apache 2.0) y la tipografía [Onest](https://github.com/googlefonts/onest) (OFL). Sus licencias están en `vendor/` y `fuentes/`.
