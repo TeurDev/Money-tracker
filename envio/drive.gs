@@ -1,7 +1,7 @@
 // Recibe las fotos de Cuentamonedas y las guarda en tu Google Drive.
 const CARPETA = 'Cuentamonedas fotos';
 const MAXIMO_AL_DIA = 500;
-const WEB = 'https://teurdev.github.io/Money-tracker/';
+const WEB = 'https://teurdev.github.io/Money-tracker/monedas.html';
 
 function carpeta() {
   const p = PropertiesService.getScriptProperties(), id = p.getProperty('carpeta');

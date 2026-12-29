@@ -1,6 +1,6 @@
 {
-  "name": "Cuentamonedas",
-  "short_name": "Cuentamonedas",
+  "name": "Caja y horarios",
+  "short_name": "Caja",
   "lang": "es",
   "start_url": "./",
   "scope": "./",

@@ -75,8 +75,11 @@ svg { flex: none; width: 1.375rem; height: 1.375rem; fill: none; stroke: current
 button:active, label:active { opacity: .7; }
 button:disabled { opacity: .4; }
 
+.volver { display: grid; place-items: center; flex: none; width: 2.75rem; height: 2.75rem; margin-left: -.5rem; border-radius: 50%; color: inherit; }
+.volver + h1 { flex: 1; }
+
 /* Lista */
-.cabecera { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .5rem 0 .75rem .375rem; }
+.cabecera { display: flex; align-items: center; justify-content: space-between; gap: .25rem; padding: .5rem 0 .75rem .375rem; }
 h1 { font-size: 1.75rem; line-height: 1.1; font-weight: 750; letter-spacing: -.02em; }
 .cabecera .boton { white-space: nowrap; }
 .cabecera .boton svg { width: 1.125rem; height: 1.125rem; }

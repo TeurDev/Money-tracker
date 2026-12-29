@@ -2,7 +2,8 @@
 // también sin conexión. Si cambias la carpeta vendor, sube el número de versión.
 const CACHE = 'cuentamonedas-1';
 const PESADOS = ['vendor/opencv.js', 'fuentes/onest.woff2'];
-const LIGEROS = ['./', 'estilos.css', 'manifest.webmanifest', 'js/app.js', 'js/config.js', 'js/detector.js',
+const LIGEROS = ['./', 'monedas.html', 'horarios.html', 'horarios.css', 'js/horario/app.js', 'js/horario/lector.js',
+  'js/horario/entender.js', 'js/horario/calendario.js', 'js/horario/tabla-worker.js', 'estilos.css', 'manifest.webmanifest', 'js/app.js', 'js/config.js', 'js/detector.js',
   'js/worker-opencv.js', 'js/detector-opencv.js', 'js/camara.js', 'js/caja.js', 'js/envio.js', 'js/consenso.js',
   'img/ejemplo.jpg', 'img/icono-192.png'];
 
@@ -27,7 +28,8 @@ self.addEventListener('fetch', (e) => {
   });
   // Lo pesado, de la copia. Lo demás, de la red para recibir los cambios; si la
   // red falla o tarda más de 2 segundos, de la copia.
-  if (PESADOS.some((p) => url.pathname.endsWith(p))) {
+  // El lector de horarios no se baja hasta la primera vez que se usa.
+  if (url.pathname.includes('/vendor/') || PESADOS.some((p) => url.pathname.endsWith(p))) {
     e.respondWith(guardado().then((r) => r || red()));
   } else {
     const deRed = red();
