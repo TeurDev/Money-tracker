@@ -115,7 +115,8 @@ async function elegir(p) {
   });
   quien = p.nombre ? nombrePropio(p.nombre) : guardado.nombre;
   volverA = 'quien';
-  irARevisar(sinFecha ? 'No veo la fecha en la foto. Comprueba cuál es el primer día.' : '');
+  irARevisar([foto.calidad < 78 && 'La foto está borrosa y puede haber horas mal leídas. Mejor haz otra, más cerca y sin mover el móvil.',
+    sinFecha && 'No veo la fecha en la foto. Comprueba cuál es el primer día.'].filter(Boolean).join(' '));
 }
 
 // --- Revisar ----------------------------------------------------------------
@@ -159,9 +160,10 @@ function pintarDia(dia) {
   s.innerHTML = '<header><h2></h2></header>';
   const { m, d } = deNumero(dia.fecha);
   s.querySelector('h2').textContent = `${DIAS[semana(dia.fecha)]} ${d} ${MESES[m - 1].slice(0, 3)}`;
-  if (dia.recorte && dia.tipo !== 'vacio') s.querySelector('header').append(dia.recorte);
-  const nota = !dia.tramos.length && dia.tipo === 'libre' ? 'Libre' : !dia.tramos.length && dia.tipo === 'vacio' ? 'No trabajas'
-    : sinHoras(dia) ? `Pone «${dia.texto}». ¿Qué horas son?` : dia.duda ? 'No lo leo claro: compáralo con la foto.' : '';
+  if (dia.recorte && (dia.tipo !== 'vacio' || dia.duda)) s.querySelector('header').append(dia.recorte);
+  const nota = sinHoras(dia) ? `Pone «${dia.texto}». ¿Qué horas son?` : dia.duda ? 'No lo leo claro: compáralo con la foto.'
+    : dia.tramos.length ? '' : dia.tipo !== 'libre' ? 'No trabajas'
+      : /^lib/i.test(dia.texto) || dia.texto.length < 2 ? 'Libre' : `Libre (pone «${dia.texto.toUpperCase()}»)`;
   if (nota) { const p = document.createElement('p'); p.textContent = nota; s.append(p); }
   if (sinHoras(dia) && !dia.tramos.length) dia.tramos.push({ ini: null, fin: null });
   dia.tramos.forEach((t, i) => {
@@ -243,21 +245,24 @@ $('ultimo').onclick = () => { dias = guardado.ultimo.dias.map((d) => ({ ...d, tr
 
 // --- Calendario ---------------------------------------------------------------
 
-const iPhone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const agente = navigator.userAgent;
+const iPhone = /iPhone|iPad|iPod/.test(agente) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const android = /Android/.test(agente);
+// En iPhone solo Safari abre el Calendario; ni otros navegadores ni la app instalada.
+const fueraDeSafari = iPhone && (/CriOS|FxiOS|EdgiOS|OPT\/|GSA|DuckDuckGo|YaBrowser|Instagram|FBAN|FBAV/.test(agente) || !/Safari\//.test(agente) || navigator.standalone === true);
 let url = null;
 const hechos = new Set();
 
 function prepararHoja() {
-  const l = turnos(), titulo = $('titulo').value.trim() || 'Trabajo';
+  const l = turnos(), titulo = $('titulo').value.trim() || 'Trabajo', ics = archivo(l, titulo);
   if (url) URL.revokeObjectURL(url);
-  const blob = new Blob([archivo(l, titulo)], { type: 'text/calendar;charset=utf-8' });
-  url = URL.createObjectURL(blob);
+  url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }));
   $('descargar').href = url;
-  const f = new File([blob], 'horario.ics', { type: 'text/calendar' });
-  let puede = false;
-  try { puede = !!navigator.canShare?.({ files: [f] }); } catch { /* no */ }
-  $('compartir').hidden = !puede;
-  $('compartir').onclick = () => navigator.share({ files: [f] }).catch(() => {});
+  // En iPhone, sin "download": si se descarga, solo se puede mirar, no añadir.
+  if (iPhone) {
+    $('otra-forma').href = `data:text/calendar;charset=utf-8,${encodeURIComponent(ics)}`;
+    $('otra-forma').download = 'horario.ics';
+  } else $('descargar').download = 'horario.ics';
   $('enlaces').replaceChildren(...l.map((t) => {
     const a = document.createElement('a'), k = `${t.fecha}-${t.ini}-${t.fin}`;
     a.href = enlaceGoogle(t, titulo); a.target = '_blank'; a.rel = 'noopener';
@@ -274,9 +279,15 @@ $('exportar').onclick = () => {
   $('hoja-aviso').textContent = [n && (n === 1 ? 'Hay 1 día sin horas: no se añadirá.' : `Hay ${n} días sin horas: no se añadirán.`),
     dudas && (dudas === 1 ? 'Hay 1 día que no se lee claro. Compruébalo antes.' : `Hay ${dudas} días que no se leen claros. Compruébalos antes.`)].filter(Boolean).join(' ');
   $('titulo').value = guardado.titulo;
-  $('instrucciones').textContent = iPhone
-    ? 'Se descarga un archivo. Ábrelo y pulsa «Añadir todo».'
-    : 'Se descarga un archivo. Ábrelo y elige tu calendario. Si tu móvil no lo abre, usa la opción de abajo.';
+  $('en-safari').hidden = !fueraDeSafari;
+  $('juntos').hidden = fueraDeSafari;
+  $('otra-forma').hidden = !iPhone;
+  $('copiar').textContent = 'Copiar enlace';
+  $('instrucciones').textContent = iPhone ? 'Se abre la lista de turnos. Pulsa «Añadir todo» y elige el calendario.'
+    : android ? 'Se descarga un archivo. Ábrelo con el calendario de tu móvil. Google Calendar no siempre lo admite: si no te deja, cierra y añádelos de uno en uno.'
+      : 'Se descarga un archivo. Ábrelo o impórtalo en tu calendario.';
+  // En Android, primero lo que funciona en todos.
+  if (android) { $('hoja').insertBefore($('uno-a-uno'), $('juntos')); $('uno-a-uno').open = true; $('descargar').className = 'boton suave'; $('descargar').textContent = 'Descargar todos en un archivo'; }
   prepararHoja();
   $('hoja').showModal();
   $('hoja').scrollTop = 0;
@@ -284,7 +295,34 @@ $('exportar').onclick = () => {
 $('titulo').oninput = () => { guardado.titulo = $('titulo').value.trim() || 'Trabajo'; guardar(); prepararHoja(); };
 $('hoja').onclick = (e) => { if (e.target === $('hoja')) $('hoja').close(); };
 
-irAElegir();
+// Enlace con los turnos dentro, para pasarlos a Safari. Lo que va detrás de #
+// no se envía a ningún servidor.
+$('copiar').onclick = async () => {
+  const b = btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify({ q: quien, n: guardado.titulo, t: turnos().map((t) => [t.fecha, t.ini, t.fin]) })))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const enlace = `${location.origin}${location.pathname}#turnos=${b}`;
+  try { await navigator.clipboard.writeText(enlace); $('copiar').textContent = 'Copiado. Pégalo en Safari'; } catch { prompt('Copia este enlace y ábrelo en Safari:', enlace); }
+};
+function deEnlace() {
+  const m = location.hash.match(/^#turnos=([\w-]+)$/);
+  if (!m) return false;
+  history.replaceState(null, '', location.pathname);
+  try {
+    const d = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))));
+    const l = d.t.slice(0, 200).map((t) => t.map(Number)).filter(([f, i, n]) => Number.isInteger(f) && Math.abs(f - hoyNumero()) < 800 && [i, n].every((q) => Number.isInteger(q) && q >= 0 && q < 1440));
+    if (!l.length) return false;
+    const por = new Map();
+    for (const [fecha, ini, fin] of l) { if (!por.has(fecha)) por.set(fecha, { fecha, tipo: 'turno', texto: '', duda: false, tramos: [] }); por.get(fecha).tramos.push({ ini, fin }); }
+    dias = [...por.values()].sort((a, b) => a.fecha - b.fecha);
+    quien = String(d.q || '').slice(0, 60);
+    guardado.titulo = String(d.n || 'Trabajo').slice(0, 60);
+    volverA = 'elegir';
+    irARevisar('');
+    return true;
+  } catch { return false; }
+}
+addEventListener('hashchange', deEnlace);
+
+if (!deEnlace()) irAElegir();
 // Adelantar la descarga del lector mientras se elige la foto.
 setTimeout(calentar, 400);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

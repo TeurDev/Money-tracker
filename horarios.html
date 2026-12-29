@@ -66,9 +66,15 @@
   <h2 id="hoja-titulo">Pasar al calendario</h2>
   <p id="hoja-aviso" hidden></p>
   <label class="fila-campo">Nombre en el calendario<input id="titulo" maxlength="60"></label>
-  <a id="descargar" autofocus class="boton principal alto" download="horario.ics">Añadir todos los turnos</a>
-  <p id="instrucciones"></p>
-  <button id="compartir" class="boton suave" type="button" hidden>Compartir el archivo</button>
+  <div id="en-safari" hidden>
+    <p>El iPhone solo deja añadirlos desde Safari. Copia el enlace, abre Safari y pégalo arriba.</p>
+    <button id="copiar" class="boton principal alto" type="button">Copiar enlace</button>
+  </div>
+  <div id="juntos">
+    <a id="descargar" class="boton principal alto" autofocus>Añadir todos los turnos</a>
+    <p id="instrucciones"></p>
+    <a id="otra-forma" class="boton suave" hidden>No se abre, probar de otra forma</a>
+  </div>
   <details id="uno-a-uno">
     <summary>Añadir de uno en uno en Google Calendar</summary>
     <div id="enlaces"></div>

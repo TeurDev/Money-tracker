@@ -50,11 +50,13 @@ Si no ve la elegida, usa cualquier otra de 1 o 2 € que haya en la imagen. Se p
 1. Elige la foto del horario o hazla en el momento. Una captura de pantalla se lee mejor que una foto a un papel.
 2. Escribe tu nombre o tócalo en la lista. La próxima vez ya lo busca solo.
 3. Revisa tus días. Al lado de cada uno sale el trozo de la foto, para comparar. En rojo, lo que no se lee claro.
-4. **Pasar al calendario** crea un archivo `.ics` con todos los turnos. Si el móvil no lo abre, se pueden añadir de uno en uno en Google Calendar.
+4. **Pasar al calendario:**
+   - iPhone: se abren todos juntos en Calendario. Solo funciona desde Safari; desde otro navegador, la web da un enlace para pasarlos.
+   - Android: de uno en uno en Google Calendar, o todos en un archivo `.ics` si el calendario del móvil lo admite.
 
 Entiende tablas con las personas en filas o en columnas, de una semana o de un mes, con o sin líneas, turnos partidos, entrada y salida en columnas distintas y turnos que acaban de madrugada. Si pone letras (M, T, N), pregunta qué horas son una vez y las recuerda.
 
-Es una primera versión, probada solo con horarios inventados. No usa YOLO: eso encuentra objetos, y aquí hay que leer texto.
+Es una primera versión, probada con horarios inventados y uno real impreso (de MAPAL). Las siglas sin horas (LIB, VAC, VCF, EC) cuentan como día libre. No usa YOLO: eso encuentra objetos, y aquí hay que leer texto.
 
 1. `js/horario/tabla-worker.js` endereza la foto con OpenCV, busca las líneas y deja el texto en negro sobre blanco.
 2. `js/horario/lector.js` lee las letras con Tesseract. Las casillas elegidas se leen dos veces; si no coinciden, avisa.

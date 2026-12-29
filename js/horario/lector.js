@@ -58,13 +58,17 @@ export async function leerFoto(imagen) {
     palabras = palabras.filter((p) => !antes.includes(p));
     palabras.push({ x0: Math.max(q.x0, mx - 40), x1: Math.min(q.x1, mx + 40) - 0.01, y0: my - a, y1: my + a - 0.01, t: l.t, c: l.c });
   }
-  return { tabla: entender({ palabras, xs: t.xs, ys: t.ys, ancho: t.ancho, alto: t.alto }), palabras, limpia, color, rejilla: { xs: t.xs, ys: t.ys } };
+  // Cómo de seguro está el lector con las horas: baja mucho en fotos borrosas.
+  const seg = palabras.filter((p) => /\d\D?\d/.test(p.t)).map((p) => p.c).sort((a, b) => a - b), calidad = seg.length ? seg[seg.length >> 1] : 0;
+  return { calidad, tabla: entender({ palabras, xs: t.xs, ys: t.ys, ancho: t.ancho, alto: t.alto }), palabras, limpia, color, rejilla: { xs: t.xs, ys: t.ys } };
 }
 
 async function leerCasilla(w, limpia, caja) {
-  const alto = caja.y1 - caja.y0, ancho = caja.x1 - caja.x0;
-  const r = recortar(limpia, caja, Math.max(70, Math.min(220, alto * 1.4)));
-  if (!hayTinta(r)) return null;
+  const t = tinta(limpia, caja);
+  if (!t) return null;
+  const alto = caja.y1 - caja.y0, ancho = caja.x1 - caja.x0, h = t.y1 - t.y0;
+  // Se amplía el texto, no la casilla: "LIB" en una esquina queda enano.
+  const r = recortar(limpia, t, h * Math.min(3, Math.max(1, h < 0.62 * alto ? 44 / h : 80 / h)));
   const blanco = document.createElement('canvas'); // sin aire alrededor, falla más
   blanco.width = r.width + 40; blanco.height = r.height + 40;
   const x = blanco.getContext('2d');
@@ -95,18 +99,29 @@ export async function leerDias(foto, persona) {
   for (const c of persona.celdas) {
     const a = leerHoras(c.texto);
     const l = await leerCasilla(w, foto.limpia, c.caja), b = leerHoras(l?.t || ''), conf = l?.c || 0;
+    if (foto.tabla.conHoras) for (const q of [a, b]) if (q.tipo === 'codigo' && !/\d/.test(q.texto) && q.texto.length <= 5) q.tipo = 'libre';
     const util = (q) => ({ turno: 3, libre: 2, codigo: 1, vacio: 0 })[q.tipo];
-    const m = util(b) >= util(a) ? b : a;
-    const igual = a.tipo === b.tipo && mismosTramos(a, b);
-    const duda = m.tipo === 'turno' && (!igual && a.tipo === 'turno' && b.tipo === 'turno' || (!igual && Math.max(conf, c.confianza) < 80) || m.tramos.some(([i, f]) => ((f - i + 1440) % 1440) > 780));
+    const m = util(b) > util(a) || (util(b) === util(a) && conf >= c.confianza - 15) ? b : a;
+    const igual = a.tipo === b.tipo && mismosTramos(a, b), mejor = Math.max(conf, igual ? c.confianza : 0);
+    const raras = m.tramos.some(([i, f]) => ((f - i + 1440) % 1440) > 780 || ((f - i + 1440) % 1440) < 120 || i % 5 || f % 5);
+    const duda = m.tipo === 'turno' ? raras || (!igual && a.tipo === 'turno' && b.tipo === 'turno') || mejor < 55 || (!igual && mejor < 80) || foto.calidad < 78
+      // Hay algo escrito que no se entiende, o que puede no ser "libre".
+      : m.tipo === 'vacio' ? !!tinta(foto.limpia, c.caja) : m.tipo === 'libre' && foto.calidad < 78;
     dias.push({ fecha: c.fecha, k: c.k, w: c.w, tipo: m.tipo, tramos: m.tramos, texto: m.texto, duda, recorte: recortar(foto.color, c.caja, 0, 3) });
   }
   return dias;
 }
 
-function hayTinta(c) {
-  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+// Rectángulo que ocupa el texto de una casilla, sin motas ni restos de líneas.
+function tinta(c, caja) {
+  const x0 = Math.max(0, Math.round(caja.x0) + 3), y0 = Math.max(0, Math.round(caja.y0) + 3);
+  const w = Math.min(c.width, Math.round(caja.x1) - 3) - x0, h = Math.min(c.height, Math.round(caja.y1) - 3) - y0;
+  if (w < 4 || h < 4) return null;
+  const d = c.getContext('2d').getImageData(x0, y0, w, h).data, fy = new Uint16Array(h), fx = new Uint16Array(w);
   let n = 0;
-  for (let i = 0; i < d.length; i += 4) if (d[i] < 130) n++;
-  return n > 12;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4] < 130) { fy[y]++; fx[x]++; n++; }
+  if (n < 10) return null;
+  const lim = (f) => { let a = 0, b = f.length - 1; while (a < b && f[a] < 1 + (f[a + 1] ? 0 : 1)) a++; while (b > a && f[b] < 1 + (f[b - 1] ? 0 : 1)) b--; return [a, b + 1]; };
+  const [a, b] = lim(fy), [i, j] = lim(fx);
+  return b - a < 5 ? null : { x0: x0 + i - 2, x1: x0 + j + 2, y0: y0 + a - 2, y1: y0 + b + 2 };
 }

@@ -59,9 +59,12 @@
 #hoja { max-height: 92dvh; overflow: auto; }
 #hoja .fila-campo { flex-direction: column; align-items: stretch; gap: .375rem; padding: .75rem 0 1rem; }
 #hoja a.boton { text-decoration: none; }
-#hoja > p { padding: .75rem .375rem; }
+#hoja a.suave { color: var(--texto); }
+#hoja a.principal { color: var(--sobre-principal); }
+#uno-a-uno + #juntos { margin-top: 1rem; }
+#hoja > div:not([hidden]) { display: flex; flex-direction: column; }
+#hoja > p, #hoja > div > p { padding: .75rem .375rem; }
 #hoja #hoja-aviso { color: var(--error); font-weight: 600; padding-bottom: 0; }
-#hoja > button { width: 100%; }
 summary { display: flex; align-items: center; min-height: 3.375rem; padding: 0 .375rem; font-weight: 700; color: var(--principal); cursor: pointer; }
 #enlaces { display: grid; gap: .375rem; }
 #enlaces a { display: flex; align-items: center; justify-content: space-between; min-height: 3.25rem; padding: 0 1rem; border-radius: 1rem; background: var(--fila); color: inherit; font-weight: 650; text-decoration: none; }

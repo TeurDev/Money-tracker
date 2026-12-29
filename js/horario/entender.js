@@ -81,17 +81,24 @@ export function leerHoras(texto) {
   // LIBRE se lee a veces UBRE o 1IBRE.
   if (/^\W*[il1u|]{1,2}bre\W*$/.test(t) || t.split(/[^a-z]+/).some((p) => p.length > 4 && LIBRES.some((q) => distancia(p, q) <= 1))) return sale('libre');
   let r = null;
-  const conMin = [...t.matchAll(/(?<!\d)(\d{1,2})\s?[:.,h'’]\s?(\d{2})(?!\d)|(?<!\d)([01]\d|2[0-4])([0-5]\d)(?!\d)/g)].map((m) => min(+(m[1] ?? m[3]), +(m[2] ?? m[4])));
+  const conMin = [...t.matchAll(/(?<!\d)(\d{1,2})\s?(?:[:.,h'’]\s?(\d{2})(?!\d)|:(\d{2})(?=\d(?!\d)))|(?<!\d)([01]\d|2[0-4])([0-5]\d)(?!\d)/g)].map((m) => min(+(m[1] ?? m[4]), +(m[2] ?? m[3] ?? m[5])));
   if (conMin.length) r = pares(conMin);
   if (!r) { // "9-17", "9 a 17:30", "10-14 / 18-22"
     const l = [...t.matchAll(/(?<![\d:.])(\d{1,2})(?:[:.h](\d{2}))?\s?h?\s?(?:-|a|\/)\s?(\d{1,2})(?:[:.h](\d{2}))?(?![\d:])/g)];
     if (l.length) r = pares(l.flatMap((m) => [min(+m[1], +(m[2] || 0)), min(+m[3], +(m[4] || 0))]));
   }
   if (r) return sale('turno', r);
-  if (/\b(libre|lib|descanso|desc|dso|vacaciones|vacas|vac|festivo|fest|fiesta|baja|off|lliure|l|x)\b/.test(t) && !/\d/.test(t)) return sale('libre');
+  if (/\b(libre|lib|vcf|ec|it|ap|descanso|desc|dso|vacaciones|vacas|vac|festivo|fest|fiesta|baja|off|lliure|l|x)\b/.test(t) && !/\d/.test(t)) return sale('libre');
   return sale('codigo');
 }
 export const mismosTramos = (a, b) => JSON.stringify(a.tramos) === JSON.stringify(b.tramos);
+
+// "JORGE EUG. 0. (1SGE5) 35,00 Horas" → "JORGE EUG."
+export function soloNombre(t) {
+  const limpio = (q) => q.replace(/[^\p{L}\s.'-]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const corto = limpio(t.replace(/^[^\p{L}]+/u, '').split(/[([{]|\d{2}|\bhoras\b/iu)[0].replace(/\s+[0OQ]\s*[.,]*\s*$/, '')).replace(/(\s+[.'-]+)+$/, '');
+  return corto.length > 1 ? corto : limpio(t);
+}
 
 // --- Tabla ------------------------------------------------------------------
 
@@ -179,7 +186,7 @@ function intentar(ps, xs, ys, ancho, alto, hoy) {
       const n = f.ps.filter((p) => cx(p) < izq && (p.t.match(/\p{L}/gu) || []).length >= 2);
       const horas = f.ps.some((p) => cx(p) >= izq);
       if (!n.length && !horas) continue;
-      const o = { filas: [f], ps: n, nombre: enOrden(n).replace(/[^\p{L}\s.'-]/gu, '').trim() };
+      const o = { filas: [f], ps: n, nombre: soloNombre(enOrden(f.ps.filter((p) => cx(p) < izq))) };
       o.y = n.length ? n.reduce((s, p) => s + cy(p), 0) / n.length : (f.y0 + f.y1) / 2;
       conNombre.push(o);
     }
@@ -206,7 +213,10 @@ function intentar(ps, xs, ys, ancho, alto, hoy) {
   });
   if (!personas.length) return null;
   personas.forEach((p) => p.celdas.sort((a, b) => (a.fecha ?? a.k) - (b.fecha ?? b.k)));
-  return { personas, sinFecha, puntos: tope + Math.min(4, personas.filter((p) => p.nombre).length) };
+  // Si casi todo son horas, unas siglas sueltas (EC, VCF…) son una ausencia.
+  const todas = personas.flatMap((p) => p.celdas).filter((c) => c.texto);
+  const conHoras = todas.filter((c) => leerHoras(c.texto).tipo === 'turno').length > 0.2 * todas.length;
+  return { personas, sinFecha, conHoras, puntos: tope + Math.min(4, personas.filter((p) => p.nombre).length) };
 
   // 3. Qué columna es cada día, y qué fecha.
   function columnas(cab) {
