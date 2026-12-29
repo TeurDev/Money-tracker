@@ -51,7 +51,7 @@ Si no ve la elegida, usa cualquier otra de 1 o 2 € que haya en la imagen. Se p
 2. Escribe tu nombre o tócalo en la lista. La próxima vez ya lo busca solo.
 3. Revisa tus días. Al lado de cada uno sale el trozo de la foto, para comparar. En rojo, lo que no se lee claro.
 4. **Pasar al calendario:**
-   - iPhone: se abren todos juntos en Calendario. Solo funciona desde Safari; desde otro navegador, la web da un enlace para pasarlos.
+   - iPhone: se abren todos juntos en Calendario. Solo funciona desde Safari; desde otro navegador, la web salta a Safari con los turnos.
    - Android: de uno en uno en Google Calendar, o todos en un archivo `.ics` si el calendario del móvil lo admite.
 
 Entiende tablas con las personas en filas o en columnas, de una semana o de un mes, con o sin líneas, turnos partidos, entrada y salida en columnas distintas y turnos que acaban de madrugada. Si pone letras (M, T, N), pregunta qué horas son una vez y las recuerda.

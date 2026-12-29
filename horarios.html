@@ -67,18 +67,24 @@
   <p id="hoja-aviso" hidden></p>
   <label class="fila-campo">Nombre en el calendario<input id="titulo" maxlength="60"></label>
   <div id="en-safari" hidden>
-    <p>El iPhone solo deja añadirlos desde Safari. Copia el enlace, abre Safari y pégalo arriba.</p>
-    <button id="copiar" class="boton principal alto" type="button">Copiar enlace</button>
+    <a id="abrir-safari" class="boton principal alto">Seguir en Safari</a>
+    <p>En iPhone, el calendario solo se abre desde Safari. Tus turnos pasan solos.</p>
+    <button id="copiar" class="boton texto" type="button">No se abre: copiar el enlace</button>
   </div>
-  <div id="juntos">
-    <a id="descargar" class="boton principal alto" autofocus>Añadir todos los turnos</a>
+  <div id="en-google" hidden>
+    <a id="siguiente" class="boton principal alto" target="_blank" rel="noopener"></a>
+    <p id="van"></p>
+  </div>
+  <div id="juntos" hidden>
+    <a id="descargar" class="boton principal alto">Añadir todos los turnos</a>
     <p id="instrucciones"></p>
-    <a id="otra-forma" class="boton suave" hidden>No se abre, probar de otra forma</a>
+    <a id="otra-forma" class="boton texto" hidden>No se abre: probar de otra forma</a>
   </div>
   <details id="uno-a-uno">
-    <summary>Añadir de uno en uno en Google Calendar</summary>
+    <summary>¿Usas Google Calendar?</summary>
     <div id="enlaces"></div>
   </details>
+  <a id="archivo-todos" class="boton texto" download="horario.ics" hidden>Descargar todos en un archivo</a>
 </dialog>
 
 <script type="module" src="js/horario/app.js"></script>

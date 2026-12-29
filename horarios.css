@@ -59,9 +59,9 @@
 #hoja { max-height: 92dvh; overflow: auto; }
 #hoja .fila-campo { flex-direction: column; align-items: stretch; gap: .375rem; padding: .75rem 0 1rem; }
 #hoja a.boton { text-decoration: none; }
-#hoja a.suave { color: var(--texto); }
+#hoja .texto { color: var(--principal); font-size: 1rem; }
+.android summary { display: none; }
 #hoja a.principal { color: var(--sobre-principal); }
-#uno-a-uno + #juntos { margin-top: 1rem; }
 #hoja > div:not([hidden]) { display: flex; flex-direction: column; }
 #hoja > p, #hoja > div > p { padding: .75rem .375rem; }
 #hoja #hoja-aviso { color: var(--error); font-weight: 600; padding-bottom: 0; }

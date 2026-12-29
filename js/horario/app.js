@@ -257,7 +257,8 @@ function prepararHoja() {
   const l = turnos(), titulo = $('titulo').value.trim() || 'Trabajo', ics = archivo(l, titulo);
   if (url) URL.revokeObjectURL(url);
   url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }));
-  $('descargar').href = url;
+  $('descargar').href = $('archivo-todos').href = url;
+  $('abrir-safari').href = `x-safari-${enlacePropio()}`; // abre Safari desde otros navegadores
   // En iPhone, sin "download": si se descarga, solo se puede mirar, no añadir.
   if (iPhone) {
     $('otra-forma').href = `data:text/calendar;charset=utf-8,${encodeURIComponent(ics)}`;
@@ -269,9 +270,21 @@ function prepararHoja() {
     a.innerHTML = '<span></span><svg aria-hidden="true"><use href="#i-bien"/></svg>';
     a.firstChild.textContent = `${fechaCorta(t.fecha)}, ${horaDe(t.ini)} a ${horaDe(t.fin)}`;
     a.className = hechos.has(k) ? 'hecho' : '';
-    a.onclick = () => { hechos.add(k); a.className = 'hecho'; };
+    a.onclick = () => { hechos.add(k); a.className = 'hecho'; setTimeout(pintarSiguiente, 300); };
     return a;
   }));
+  pintarSiguiente();
+}
+// Android: un botón que va pasando turno a turno por Google Calendar.
+function pintarSiguiente() {
+  const l = [...$('enlaces').children], a = l.find((q) => !q.classList.contains('hecho')), van = l.filter((q) => q.classList.contains('hecho')).length;
+  $('siguiente').hidden = !a;
+  $('van').textContent = !a ? 'Ya los has abierto todos. Si te has dejado alguno sin guardar, tócalo en la lista.'
+    : van ? `Llevas ${van} de ${l.length}. Sigue hasta el último.` : 'Se abre con todo puesto. Pulsa «Guardar» y vuelve aquí a por el siguiente.';
+  if (!a) return;
+  $('siguiente').href = a.href;
+  $('siguiente').textContent = l.length === 1 ? 'Añadir a Google Calendar' : van ? `Añadir el siguiente (${van + 1} de ${l.length})` : `Añadir a Google Calendar (1 de ${l.length})`;
+  $('siguiente').onclick = () => a.onclick();
 }
 $('exportar').onclick = () => {
   const n = faltan(), dudas = dias.filter((d) => d.duda).length;
@@ -279,17 +292,18 @@ $('exportar').onclick = () => {
   $('hoja-aviso').textContent = [n && (n === 1 ? 'Hay 1 día sin horas: no se añadirá.' : `Hay ${n} días sin horas: no se añadirán.`),
     dudas && (dudas === 1 ? 'Hay 1 día que no se lee claro. Compruébalo antes.' : `Hay ${dudas} días que no se leen claros. Compruébalos antes.`)].filter(Boolean).join(' ');
   $('titulo').value = guardado.titulo;
+  // Cada móvil, solo con lo suyo.
   $('en-safari').hidden = !fueraDeSafari;
-  $('juntos').hidden = fueraDeSafari;
+  $('en-google').hidden = $('archivo-todos').hidden = !android;
+  $('juntos').hidden = android || fueraDeSafari;
   $('otra-forma').hidden = !iPhone;
-  $('copiar').textContent = 'Copiar enlace';
-  $('instrucciones').textContent = iPhone ? 'Se abre la lista de turnos. Pulsa «Añadir todo» y elige el calendario.'
-    : android ? 'Se descarga un archivo. Ábrelo con el calendario de tu móvil. Google Calendar no siempre lo admite: si no te deja, cierra y añádelos de uno en uno.'
-      : 'Se descarga un archivo. Ábrelo o impórtalo en tu calendario.';
-  // En Android, primero lo que funciona en todos.
-  if (android) { $('hoja').insertBefore($('uno-a-uno'), $('juntos')); $('uno-a-uno').open = true; $('descargar').className = 'boton suave'; $('descargar').textContent = 'Descargar todos en un archivo'; }
+  $('uno-a-uno').open = android;
+  $('hoja').classList.toggle('android', android);
+  $('copiar').textContent = 'No se abre: copiar el enlace';
+  $('instrucciones').textContent = iPhone ? 'Pulsa «Añadir todo» y elige el calendario.' : 'Se descarga un archivo. Ábrelo o impórtalo en tu calendario.';
   prepararHoja();
   $('hoja').showModal();
+  document.activeElement?.blur(); // que no salte el teclado
   $('hoja').scrollTop = 0;
 };
 $('titulo').oninput = () => { guardado.titulo = $('titulo').value.trim() || 'Trabajo'; guardar(); prepararHoja(); };
@@ -297,9 +311,12 @@ $('hoja').onclick = (e) => { if (e.target === $('hoja')) $('hoja').close(); };
 
 // Enlace con los turnos dentro, para pasarlos a Safari. Lo que va detrás de #
 // no se envía a ningún servidor.
-$('copiar').onclick = async () => {
+function enlacePropio() {
   const b = btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify({ q: quien, n: guardado.titulo, t: turnos().map((t) => [t.fecha, t.ini, t.fin]) })))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  const enlace = `${location.origin}${location.pathname}#turnos=${b}`;
+  return `${location.origin}${location.pathname}#turnos=${b}`;
+}
+$('copiar').onclick = async () => {
+  const enlace = enlacePropio();
   try { await navigator.clipboard.writeText(enlace); $('copiar').textContent = 'Copiado. Pégalo en Safari'; } catch { prompt('Copia este enlace y ábrelo en Safari:', enlace); }
 };
 function deEnlace() {
@@ -317,6 +334,7 @@ function deEnlace() {
     guardado.titulo = String(d.n || 'Trabajo').slice(0, 60);
     volverA = 'elegir';
     irARevisar('');
+    $('exportar').click(); // ya estaba revisado: directo a añadir
     return true;
   } catch { return false; }
 }
