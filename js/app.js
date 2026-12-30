@@ -324,6 +324,7 @@ function motivo(d) {
   if (d.cuenta) return 'Contada';
   if (d.motivo === 'forma') return 'Encimada o poco clara';
   if (d.motivo === 'cortada') return 'Cortada por el borde';
+  if (d.metal === 'quemada') return 'Tapada por un reflejo';
   if (d.motivo === 'ajena') return 'No parece de euro';
   if (d.parece && d.parece !== moneda.id) return `Parece de ${nombre(d.parece)}`;
   if (d.motivo === 'color') return (d.metal !== moneda.metal && METALES[d.metal]) || 'Es de otro color';
