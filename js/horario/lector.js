@@ -1,6 +1,6 @@
 // Foto → tabla leída. Une el que endereza la imagen (OpenCV) y el que lee las
 // letras (Tesseract). Todo pasa en el móvil: la foto no sale de él.
-import { entender, leerHoras, mismosTramos } from './entender.js';
+import { entender, leerHoras, mismosTramos, separarDias } from './entender.js';
 
 const V = new URL('../../vendor/tesseract/', import.meta.url).href;
 let lector = null;
@@ -46,6 +46,12 @@ export async function leerFoto(imagen) {
   const { data } = await w.recognize(limpia, {}, { blocks: true, text: false });
   let palabras = (data.blocks || []).flatMap((b) => b.paragraphs).flatMap((p) => p.lines).flatMap((l) => l.words)
     .map((p) => ({ ...p.bbox, t: p.text, c: p.confidence }));
+  // Una casilla nunca ocupa dos días, aunque la línea que los separa no se vea bien.
+  const { xs, entre } = separarDias(palabras, t.xs, t.ys);
+  if (entre.length) t.casillas = t.casillas?.flatMap((q) => {
+    const c = [q.x0, ...[...new Set(entre)].filter((x) => x > q.x0 + 1 && x < q.x1 - 1).sort((a, b) => a - b), q.x1];
+    return c.length < 3 ? [q] : c.slice(1).map((x1, i) => ({ ...q, x0: c[i], x1, c1: q.c0 }));
+  });
   // Días y nombres son lo que ordena todo lo demás: se releen de uno en uno.
   if (t.casillas) for (const q of t.casillas) {
     if ((q.f0 > 2 && q.c0 > 1) || (q.f1 - q.f0 > 3 && q.c1 - q.c0 > 3)) continue;
@@ -60,7 +66,7 @@ export async function leerFoto(imagen) {
   }
   // Cómo de seguro está el lector con las horas: baja mucho en fotos borrosas.
   const seg = palabras.filter((p) => /\d\D?\d/.test(p.t)).map((p) => p.c).sort((a, b) => a - b), calidad = seg.length ? seg[seg.length >> 1] : 0;
-  return { calidad, tabla: entender({ palabras, xs: t.xs, ys: t.ys, ancho: t.ancho, alto: t.alto }), palabras, limpia, color, rejilla: { xs: t.xs, ys: t.ys } };
+  return { calidad, tabla: entender({ palabras, xs, ys: t.ys, ancho: t.ancho, alto: t.alto }), palabras, limpia, color, rejilla: { xs, ys: t.ys } };
 }
 
 async function leerCasilla(w, limpia, caja) {
@@ -104,7 +110,7 @@ export async function leerDias(foto, persona) {
     const m = util(b) > util(a) || (util(b) === util(a) && conf >= c.confianza - 15) ? b : a;
     const igual = a.tipo === b.tipo && mismosTramos(a, b), mejor = Math.max(conf, igual ? c.confianza : 0);
     const raras = m.tramos.some(([i, f]) => ((f - i + 1440) % 1440) > 780 || ((f - i + 1440) % 1440) < 120 || i % 5 || f % 5);
-    const duda = m.tipo === 'turno' ? raras || (!igual && a.tipo === 'turno' && b.tipo === 'turno') || mejor < 55 || (!igual && mejor < 80) || foto.calidad < 78
+    const duda = m.tipo === 'turno' ? raras || (!igual && a.tipo === 'turno' && b.tipo === 'turno') || mejor < 55 || (m.tramos.length > 1 && !foto.tabla.hayPartidos) || (!igual && mejor < 80) || foto.calidad < 78
       // Hay algo escrito que no se entiende, o que puede no ser "libre".
       : m.tipo === 'vacio' ? !!tinta(foto.limpia, c.caja) : m.tipo === 'libre' && foto.calidad < 78;
     dias.push({ fecha: c.fecha, k: c.k, w: c.w, tipo: m.tipo, tramos: m.tramos, texto: m.texto, duda, recorte: recortar(foto.color, c.caja, 0, 3) });

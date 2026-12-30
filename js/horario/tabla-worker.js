@@ -26,6 +26,8 @@ function preparar(cv, { pixeles, ancho, alto }) {
     foto.data.set(new Uint8ClampedArray(pixeles));
     const recta = enderezar(foto);
     if (recta) foto = recta;
+    // Un papel nunca está plano del todo: se siguen las curvas y se alisa.
+    for (let i = 0; i < 2; i++) { const lisa = alisar(foto, 0.22); if (!lisa) break; foto = lisa; }
     let rejilla = lineas(foto);
     const e = escala(foto, rejilla);
     if (e !== 1) {
@@ -53,14 +55,14 @@ function preparar(cv, { pixeles, ancho, alto }) {
     return Math.min(e, 3600 / largo, Math.sqrt(11e6 / (f.cols * f.rows)));
   }
 
-  function marcas(f, corto, minimo = 24) {
+  function marcas(f, corto, minimo = 24, grueso = 3) {
     const gris = g(new cv.Mat()), bin = g(new cv.Mat()), h = g(new cv.Mat()), v = g(new cv.Mat());
     cv.cvtColor(f, gris, cv.COLOR_RGBA2GRAY);
     cv.adaptiveThreshold(gris, bin, 255, cv.ADAPTIVE_THRESH_MEAN_C, cv.THRESH_BINARY_INV, 15, 6);
     const nucleo = (w, a) => g(cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(w, a)));
     const lh = Math.max(minimo, Math.round(f.cols / corto)), lv = Math.max(minimo, Math.round(f.rows / corto));
-    cv.dilate(bin, h, nucleo(1, 3)); cv.morphologyEx(h, h, cv.MORPH_OPEN, nucleo(lh, 1));
-    cv.dilate(bin, v, nucleo(3, 1)); cv.morphologyEx(v, v, cv.MORPH_OPEN, nucleo(1, lv));
+    cv.dilate(bin, h, nucleo(1, grueso)); cv.morphologyEx(h, h, cv.MORPH_OPEN, nucleo(lh, 1));
+    cv.dilate(bin, v, nucleo(grueso, 1)); cv.morphologyEx(v, v, cv.MORPH_OPEN, nucleo(1, lv));
     return { gris, h, v, nucleo };
   }
 
@@ -102,6 +104,117 @@ function preparar(cv, { pixeles, ancho, alto }) {
     const T = g(cv.getPerspectiveTransform(de, na)), r = g(new cv.Mat());
     cv.warpPerspective(f, r, T, new cv.Size(Math.round(w + 2 * mx), Math.round(a + my + mx)), cv.INTER_CUBIC, cv.BORDER_REPLICATE);
     return r;
+  }
+
+  // Sigue cada línea de la tabla aunque haga curva y mueve la imagen para que
+  // quede recta. null si ya casi lo estaba (minimo: curva, en altos de fila), porque
+  // cada vez que se estira la imagen las letras pierden algo de nitidez.
+  function alisar(f, minimo) {
+    const W = f.cols, H = f.rows, { h, v, nucleo } = marcas(f, 90, 14, 5), m = g(new cv.Mat());
+    cv.bitwise_or(h, v, m);
+    cv.dilate(m, m, nucleo(5, 5));
+    const t = mayor(m);
+    if (!t) return null;
+    const b = t.b, dentro = (x, y) => x >= b.x - 8 && x < b.x + b.width + 8 && y >= b.y - 8 && y < b.y + b.height + 8;
+    // Curvas: posición de la línea en cada punto de su recorrido.
+    const curvas = (mat, deLado, largo, total) => {
+      const cs = g(new cv.MatVector()), jer = g(new cv.Mat()), un = g(new cv.Mat()), trozos = [];
+      cv.dilate(mat, un, deLado ? nucleo(5, 1) : nucleo(1, 5));
+      cv.findContours(un, cs, jer, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_NONE);
+      for (let i = 0; i < cs.size(); i++) {
+        const d = g(cs.get(i)).data32S, por = new Map();
+        for (let j = 0; j < d.length; j += 2) {
+          if (!dentro(d[j], d[j + 1])) continue;
+          const [q, a] = deLado ? [d[j], d[j + 1]] : [d[j + 1], d[j]], o = por.get(q);
+          if (o) { o[0] = Math.min(o[0], a); o[1] = Math.max(o[1], a); } else por.set(q, [a, a]);
+        }
+        const pts = [...por].map(([q, [a, z]]) => [q, (a + z) / 2, z - a]).filter((p) => p[2] < 14).sort((p, q) => p[0] - q[0]);
+        if (pts.length >= 12) trozos.push(pts);
+      }
+      trozos.sort((a, z) => z.length - a.length);
+      const usados = new Set(), res = [];
+      const punta = (l, fin) => { // hacia dónde va la línea en ese extremo
+        const u = fin ? l.slice(-60) : l.slice(0, 60), n = u.length, mq = u.reduce((x, p) => x + p[0], 0) / n, ma = u.reduce((x, p) => x + p[1], 0) / n;
+        let sxy = 0, sxx = 0;
+        for (const p of u) { sxy += (p[0] - mq) * (p[1] - ma); sxx += (p[0] - mq) ** 2; }
+        const k = n > 25 && sxx ? sxy / sxx : 0;
+        return (q) => ma + k * (q - mq);
+      };
+      for (const base of trozos) {
+        if (usados.has(base)) continue;
+        usados.add(base);
+        let l = base;
+        for (;;) {
+          let mejor = null, coste = 12;
+          for (const o of trozos) {
+            if (usados.has(o)) continue;
+            const despues = o[0][0] > l.at(-1)[0] - 4, antes = o.at(-1)[0] < l[0][0] + 4;
+            if (!despues && !antes) continue;
+            const hueco = despues ? o[0][0] - l.at(-1)[0] : l[0][0] - o.at(-1)[0];
+            if (hueco > 0.2 * total) continue;
+            const e = despues ? o[0] : o.at(-1), c = Math.abs(punta(l, despues)(e[0]) - e[1]) + hueco * 0.03;
+            if (c < coste) { coste = c; mejor = [o, despues]; }
+          }
+          if (!mejor) break;
+          usados.add(mejor[0]);
+          l = mejor[1] ? [...l, ...mejor[0]] : [...mejor[0], ...l];
+        }
+        if (l.length < 0.45 * total) continue;
+        // Una posición cada pocos píxeles, suavizada; por fuera sigue igual.
+        const n = Math.ceil(largo / 16) + 1, y = new Float32Array(n), ancho = Math.max(12, total * 0.025);
+        let i0 = 0;
+        for (let i = 0; i < n; i++) {
+          const q = Math.max(l[0][0], Math.min(l.at(-1)[0], i * 16)), cerca = [];
+          while (i0 < l.length && l[i0][0] < q - ancho) i0++;
+          for (let j = i0; j < l.length && l[j][0] <= q + ancho; j++) cerca.push(l[j][1]);
+          y[i] = cerca.length ? cerca.sort((a, z) => a - z)[cerca.length >> 1] : NaN;
+        }
+        for (let i = 0; i < n; i++) if (Number.isNaN(y[i])) { // hueco: recta entre los lados
+          let a = i - 1, z = i + 1;
+          while (z < n && Number.isNaN(y[z])) z++;
+          y[i] = a < 0 ? y[z] : z >= n ? y[a] : y[a] + (y[z] - y[a]) / (z - a);
+        }
+        const media = [...y.slice(Math.floor(l[0][0] / 16), Math.ceil(l.at(-1)[0] / 16) + 1)].sort((a, z) => a - z);
+        res.push({ y, en: media[media.length >> 1] });
+      }
+      res.sort((a, z) => a.en - z.en);
+      return res.filter((c, i) => !i || c.en - res[i - 1].en > 12);
+    };
+    const cv_ = curvas(v, false, H, b.height), ch = curvas(h, true, W, b.width);
+    const curva = Math.max(0, ...[...cv_, ...ch].map((c) => Math.max(...c.y) - Math.min(...c.y)));
+    if (cv_.length < 3 || ch.length < 3) return null;
+    const altos = ch.slice(1).map((c, i) => c.en - ch[i].en).sort((a, z) => a - z);
+    if (curva < minimo * altos[altos.length >> 1]) return null;
+    // Cuánto se mueve cada punto: lo que digan las líneas de los dos lados.
+    const mover = (cs, p, q) => {
+      const j = Math.max(0, Math.min(cs[0].y.length - 1.001, q / 16)), k = Math.floor(j), d = (c) => c.y[k] + (c.y[k + 1] - c.y[k]) * (j - k) - c.en;
+      let i = 0;
+      while (i < cs.length && cs[i].en < p) i++;
+      if (!i) return d(cs[0]);
+      if (i === cs.length) return d(cs[i - 1]);
+      const w = (p - cs[i - 1].en) / (cs[i].en - cs[i - 1].en);
+      return d(cs[i - 1]) * (1 - w) + d(cs[i]) * w;
+    };
+    const P = 8, nx = Math.ceil(W / P) + 2, ny = Math.ceil(H / P) + 2, mx = new Float32Array(nx * ny), my = new Float32Array(nx * ny);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const X = i * P, Y = j * P;
+      let x = X, y = Y;
+      for (let q = 0; q < 3; q++) { const x2 = X + mover(cv_, X, y); y = Y + mover(ch, Y, x); x = x2; }
+      mx[j * nx + i] = x; my[j * nx + i] = y;
+    }
+    const sal = g(new cv.Mat(H, W, cv.CV_8UC4)), S = f.data, D = sal.data;
+    for (let Y = 0; Y < H; Y++) {
+      const j = Math.floor(Y / P), b1 = Y / P - j;
+      for (let X = 0; X < W; X++) {
+        const i = Math.floor(X / P), a1 = X / P - i, k = j * nx + i;
+        const en = (q) => (q[k] * (1 - a1) + q[k + 1] * a1) * (1 - b1) + (q[k + nx] * (1 - a1) + q[k + nx + 1] * a1) * b1;
+        const x = Math.max(0, Math.min(W - 1.001, en(mx))), y = Math.max(0, Math.min(H - 1.001, en(my)));
+        const x0 = x | 0, y0 = y | 0, u = x - x0, w = y - y0, s0 = (y0 * W + x0) * 4, s1 = s0 + W * 4, o = (Y * W + X) * 4;
+        for (let c = 0; c < 3; c++) D[o + c] = (S[s0 + c] * (1 - u) + S[s0 + 4 + c] * u) * (1 - w) + (S[s1 + c] * (1 - u) + S[s1 + 4 + c] * u) * w;
+        D[o + 3] = 255;
+      }
+    }
+    return sal;
   }
 
   // Posición de las líneas de la tabla, o null si no tiene.

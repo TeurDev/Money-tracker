@@ -69,7 +69,9 @@ export function leerHoras(texto) {
   let t = plano(limpio).replace(/[|_*]/g, ' ').replace(/[–—~]/g, '-');
   // Confusiones típicas del lector, solo pegadas a números.
   t = t.replace(/(?<=\d|[:.])o|o(?=\d|[:.]\d)/g, '0').replace(/(?<=\d|[:.])[li]|[li](?=\d)/g, '1').replace(/;/g, ':')
-    .replace(/(\d{1,2}:\d{2})(?=\d{1,2}:\d{2})/g, '$1 ');
+    .replace(/(\d{1,2}:\d{2})(?=\d{1,2}:\d{2})/g, '$1 ')
+    // "11:00 - 19-30" es 19:30, y "15:00-22301" lleva pegada una línea de la tabla.
+    .replace(/(\d:\d{2}\s*-\s*\d{1,2})-(\d{2})(?!\d)/g, '$1:$2').replace(/(\d:\d{2}\s*-\s*(?:[01]\d|2[0-4]):?[0-5]\d)1(?!\d)/g, '$1');
   const sale = (tipo, tramos = []) => ({ tipo, tramos, texto: limpio });
   if (!/[a-z0-9]/.test(t)) return sale(/-/.test(t) ? 'libre' : 'vacio');
   const pares = (l) => {
@@ -105,6 +107,27 @@ export function soloNombre(t) {
 const girar = (p) => ({ ...p, x0: p.y0, x1: p.y1, y0: p.x0, y1: p.x1 });
 const cx = (p) => (p.x0 + p.x1) / 2, cy = (p) => (p.y0 + p.y1) / 2;
 const mediana = (l) => [...l].sort((a, b) => a - b)[l.length >> 1];
+
+// Entre dos días seguidos siempre hay una línea, se haya visto o no. Devuelve las
+// líneas de la tabla con las que falten, y cuáles separan días.
+export function separarDias(palabras, xs, ys, hoy = hoyNumero()) {
+  if (!xs || !ys) return { xs, entre: [] };
+  const nuevas = [], entre = [], col = (x) => xs.findLastIndex((q) => q <= x);
+  const paso = mediana(xs.slice(1).map((x, i) => x - xs[i]));
+  for (let f = 0; f + 1 < ys.length; f++) {
+    const ds = palabras.filter((p) => cy(p) >= ys[f] && cy(p) < ys[f + 1]).map((p) => ({ x: cx(p), y: cy(p), ...leerDia(p.t, hoy) }))
+      .filter((d) => d.n !== undefined || (d.w !== undefined && !d.letra));
+    if (ds.length < 3) continue; // no es la fila de los días
+    for (const p of ds) for (const q of ds) {
+      if (q.x - p.x < 0.4 * paso || q.x - p.x > 1.8 * paso || Math.abs(q.y - p.y) > 0.35 * (ys[f + 1] - ys[f])) continue;
+      if (!(p.n !== undefined && q.n !== undefined ? q.n - p.n === 1 : p.w !== undefined && q.w !== undefined && (q.w - p.w + 7) % 7 === 1)) continue;
+      const i = col(p.x), j = col(q.x);
+      if (i < 0 || i + 1 >= xs.length) continue;
+      if (i === j) { const m = (p.x + q.x) / 2; if (nuevas.every((x) => Math.abs(x - m) > 0.3 * paso)) { nuevas.push(m); entre.push(m); } } else if (j === i + 1) entre.push(xs[j]);
+    }
+  }
+  return { xs: nuevas.length ? [...xs, ...nuevas].sort((p, q) => p - q) : xs, entre };
+}
 
 // palabras: [{ x0, y0, x1, y1, t, c }].  xs, ys: líneas de la tabla o null.
 export function entender({ palabras, xs, ys, ancho, alto, hoy = hoyNumero() }) {
@@ -216,7 +239,11 @@ function intentar(ps, xs, ys, ancho, alto, hoy) {
   // Si casi todo son horas, unas siglas sueltas (EC, VCF…) son una ausencia.
   const todas = personas.flatMap((p) => p.celdas).filter((c) => c.texto);
   const conHoras = todas.filter((c) => leerHoras(c.texto).tipo === 'turno').length > 0.2 * todas.length;
-  return { personas, sinFecha, conHoras, puntos: tope + Math.min(4, personas.filter((p) => p.nombre).length) };
+  // Donde casi nadie tiene turno partido, dos turnos en un día huelen a error.
+  // Y si solo pasa en un día de la semana, es que se han juntado dos columnas.
+  const turnos = todas.map((c) => ({ k: c.k, n: leerHoras(c.texto).tramos.length })).filter((q) => q.n);
+  const dobles = turnos.filter((q) => q.n > 1), hayPartidos = dobles.length > 0.1 * turnos.length && new Set(dobles.map((q) => q.k)).size > 1;
+  return { personas, sinFecha, conHoras, hayPartidos, puntos: tope + Math.min(4, personas.filter((p) => p.nombre).length) };
 
   // 3. Qué columna es cada día, y qué fecha.
   function columnas(cab) {

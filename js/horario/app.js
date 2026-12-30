@@ -106,6 +106,12 @@ async function elegir(p) {
   let l;
   try { l = await leerDias(foto, p); } catch (e) { console.error(e); if (mio === turno) aMano('No se han podido leer tus horas. Ponlas a mano.'); return; }
   if (mio !== turno) return;
+  // Si falta un día por en medio, se pone vacío y en duda: que nunca desaparezca.
+  l = l.flatMap((d, i) => {
+    const salto = i ? d.k - l[i - 1].k : 1, antes = l[i - 1];
+    if (salto < 2 || salto > 6) return [d];
+    return [...Array.from({ length: salto - 1 }, (_, j) => ({ fecha: antes.fecha === null ? null : antes.fecha + j + 1, k: antes.k + j + 1, tipo: 'vacio', tramos: [], texto: '', duda: true })), d];
+  });
   // Sin fecha en la foto se supone la semana que viene (o esta, si aún es pronto).
   const hoy = hoyNumero(), w0 = l[0].w ?? 0;
   const base = hoy - semana(hoy) + (semana(hoy) > 2 ? 7 : 0) + w0, sinFecha = l.some((d) => d.fecha === null);
@@ -161,7 +167,7 @@ function pintarDia(dia) {
   const { m, d } = deNumero(dia.fecha);
   s.querySelector('h2').textContent = `${DIAS[semana(dia.fecha)]} ${d} ${MESES[m - 1].slice(0, 3)}`;
   if (dia.recorte && (dia.tipo !== 'vacio' || dia.duda)) s.querySelector('header').append(dia.recorte);
-  const nota = sinHoras(dia) ? `Pone «${dia.texto}». ¿Qué horas son?` : dia.duda ? 'No lo leo claro: compáralo con la foto.'
+  const nota = sinHoras(dia) ? `Pone «${dia.texto}». ¿Qué horas son?` : dia.duda ? (dia.tramos.length > 1 ? 'Me salen dos turnos este día. Si es solo uno, quita el que sobra.' : 'No lo leo claro: compáralo con la foto.')
     : dia.tramos.length ? '' : dia.tipo !== 'libre' ? 'No trabajas'
       : /^lib/i.test(dia.texto) || dia.texto.length < 2 ? 'Libre' : `Libre (pone «${dia.texto.toUpperCase()}»)`;
   if (nota) { const p = document.createElement('p'); p.textContent = nota; s.append(p); }
